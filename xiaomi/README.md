@@ -1,0 +1,15 @@
+# Xiaomi 15 (dada) port: work in progress
+
+Target: HyperOS OS4.0.1.0 (Android 17), KernelSU, LineageOS 24.0 EXT4 GSI.
+This does not boot LineageOS yet. Do not run the upstream app or `assets/` scripts on this phone.
+
+Run in order with `su -c sh <script>`; each saves a .txt in Download.
+
+| Script | Checks | Result so far |
+| --- | --- | --- |
+| hl_probe.sh | device info | done |
+| hl_binder_test.sh | second binderfs | pass |
+| hl_gsi_check.sh | GSI contents and mount | pass after `ksu_file` label |
+| hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | not run |
+
+Next: binder bridge test. The GSI has no software KeyMint/Gatekeeper HAL.
