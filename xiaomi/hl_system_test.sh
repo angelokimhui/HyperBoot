@@ -206,17 +206,22 @@ done
 ZP=$(cat $R/data/zygote.pid 2>/dev/null)
 echo "guest zygote: ${ZP:-no pid} (launcher pid $ZY)"
 if kill -0 $ZY 2>/dev/null; then echo "guest zygote: running after ${i}s"; else echo "guest zygote: exited after ${i}s"; fi
+timeout 15 logcat -d --pid=${ZP:-$ZY} -T "$since" > $W/zygote_logcat.txt 2>/dev/null
+if [ -z "$SS" ]; then
+    SS=$(grep -o 'Forked child process [0-9][0-9]*' $W/zygote_logcat.txt | tail -n 1 | awk '{print $NF}')
+fi
 if [ -n "$SS" ]; then
     echo "guest system_server: forked (pid $SS)"
-    sleep 30
-    if kill -0 $SS 2>/dev/null; then echo "guest system_server: running after 30s"; else echo "guest system_server: exited"; fi
+    if kill -0 $SS 2>/dev/null; then
+        sleep 30
+        if kill -0 $SS 2>/dev/null; then echo "guest system_server: running after 30s"; else echo "guest system_server: exited"; fi
+        timeout 15 logcat -d --pid=${ZP:-$ZY} -T "$since" > $W/zygote_logcat.txt 2>/dev/null
+    else
+        echo "guest system_server: exited"
+    fi
+    timeout 15 logcat -d --pid=$SS -T "$since" > $W/system_logcat.txt 2>/dev/null
 else
     echo "guest system_server: not forked"
-fi
-
-timeout 15 logcat -d --pid=${ZP:-$ZY} -T "$since" > $W/zygote_logcat.txt 2>/dev/null
-if [ -n "$SS" ]; then
-    timeout 15 logcat -d --pid=$SS -T "$since" > $W/system_logcat.txt 2>/dev/null
 fi
 echo "=== zygote stderr ==="; tail -n 30 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
 echo "=== zygote logcat ==="; tail -n 120 $W/zygote_logcat.txt
@@ -230,6 +235,11 @@ if [ -f $W/zygote_logcat.txt ]; then
     grep -E "Abort message|Check failed|Not allowlisted|Socket name|Unable to fetch|System server process|Failed to reach|FATAL|Fatal signal|F zygote64" $W/zygote_logcat.txt | head -n 80
 fi
 echo "=== system_server logcat ==="; tail -n 150 $W/system_logcat.txt 2>/dev/null
+if [ -n "$SS" ] && [ ! -s $W/system_logcat.txt ]; then
+    timeout 15 logcat -d -T "$since" > $W/all_logcat.txt 2>/dev/null
+    echo "=== system_server logcat fallback (pid $SS) ==="
+    awk -v p="$SS" '$3==p' $W/all_logcat.txt | tail -n 150
+fi
 echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
 echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
