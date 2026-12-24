@@ -23,7 +23,7 @@ if [ "$1" != "--inside" ]; then
         exit 1
     }
     [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"; exit 1; }
-    for m in REFUSED android.hardware.biometrics. HAL-only; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
@@ -59,33 +59,29 @@ cleanup() {
     umount -l $R 2>/dev/null
     for d in binder hwbinder vndbinder; do umount -l /dev/binderfs/$d 2>/dev/null; done
     umount -l $P 2>/dev/null
-    rm -rf $W/bridge_ready $W/payload $W/zygote_exec $W/propd
+    umount -l $W/host_binder 2>/dev/null; rm -f $W/host_binder
+    rm -rf $W/bridge_ready $W/payload $W/capex $W/apex.list $W/zygote_exec $W/propd
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd with SELinux labels + HAL-only bridge)"
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd with SELinux labels + HAL-only bridge + apexservice)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
 rm -f $W/bridge_ready
 mount -t binder binder $P || die "binderfs failed"
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -hal > $W/bridge.log 2>&1 &
-BR=$!
-sleep 0.5
+touch $W/host_binder && mount --bind /dev/binderfs/binder $W/host_binder || die "cannot keep host binder"
 for d in binder hwbinder vndbinder; do mount --bind $P/$d /dev/binderfs/$d || die "bind $d failed"; done
 /system/bin/servicemanager > $W/sm.log 2>&1 &
 SM=$!
-i=0
-while [ ! -f $W/bridge_ready ] && kill -0 $BR 2>/dev/null && [ $i -lt 90 ]; do sleep 0.5; i=$((i + 1)); done
-[ -f $W/bridge_ready ] || die "bridge not ready"
-
 # Guest rootfs
 mkdir -p $R $W/payload
 chcon u:object_r:ksu_file:s0 $W/system.img
 mount -t ext4 -o ro,loop $W/system.img $R || die "rootfs mount failed"
 mount -t tmpfs tmpfs $R/apex
+rm -rf $W/apex.list $W/capex; mkdir -p $W/capex
 # Mount each APEX under the module name in its manifest, not its file name:
 # the classpaths refer to /apex/<module name>.
 for f in $R/system/apex/* $R/system/system_ext/apex/*; do
@@ -95,17 +91,43 @@ for f in $R/system/apex/* $R/system/system_ext/apex/*; do
     [ -n "$n" ] || { echo "FAIL: no module name in ${f##*/}"; continue; }
     img=$W/payload/$n.img
     case "$f" in
-        *.capex) "$BB" unzip -p "$f" original_apex > $W/payload/o.apex && "$BB" unzip -p $W/payload/o.apex apex_payload.img > $img ;;
-        *) "$BB" unzip -p "$f" apex_payload.img > $img ;;
+        *.capex) "$BB" unzip -p "$f" original_apex > $W/capex/$n.apex && "$BB" unzip -p $W/capex/$n.apex apex_payload.img > $img
+            path=/data/apex/decompressed/$n.apex ;;
+        *) "$BB" unzip -p "$f" apex_payload.img > $img
+            path=${f#$R} ;;
     esac
+    # versionCode is the manifest's second protobuf field (a varint).
+    ver=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -v -tu1 | tr -s ' \n' '\n' | "$BB" awk 'NF{b[++c]=$1} END{i=3+b[2]; v=0; m=1; if(b[i]==16){do{i++; v+=(b[i]%128)*m; m*=128}while(b[i]>=128)} printf "%.0f", v}')
+    echo "$n|$path|${ver:-0}" >> $W/apex.list
     chcon u:object_r:ksu_file:s0 $img
     mkdir -p $R/apex/$n
     mount -o ro,loop $img $R/apex/$n || echo "FAIL: apex $n"
 done
 
+# Bridge last: its apexservice stand-in needs the list built above.
+$W/ol_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
+BR=$!
+sleep 0.5
+i=0
+while [ ! -f $W/bridge_ready ] && kill -0 $BR 2>/dev/null && [ $i -lt 90 ]; do sleep 0.5; i=$((i + 1)); done
+[ -f $W/bridge_ready ] || die "bridge not ready"
+
 # Fresh guest /data skeleton: system_server runs as system (uid 1000) and
 # expects the usual directories to exist before it starts.
 mount -t tmpfs tmpfs $R/data
+mkdir -p $R/data/apex/decompressed $R/data/apex/active
+cp $W/capex/*.apex $R/data/apex/decompressed/ 2>/dev/null
+chmod 644 $R/data/apex/decompressed/*.apex 2>/dev/null
+{
+    echo '<?xml version="1.0" encoding="utf-8"?>'
+    echo '<apex-info-list>'
+    while IFS='|' read -r n path ver; do
+        part=SYSTEM; case "$path" in /system/system_ext/*) part=SYSTEM_EXT ;; esac
+        echo "  <apex-info moduleName=\"$n\" modulePath=\"$path\" preinstalledModulePath=\"$path\" versionCode=\"$ver\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$part\" />"
+    done < $W/apex.list
+    echo '</apex-info-list>'
+} > $R/apex/apex-info-list.xml
+chmod 644 $R/apex/apex-info-list.xml
 mkdir -p $R/data/dalvik-cache/arm64 $R/data/system/users/0 \
     $R/data/system_de/0 $R/data/system_ce/0 $R/data/user/0 $R/data/user_de/0 \
     $R/data/misc/user/0 $R/data/misc_de/0 $R/data/misc_ce/0 \
@@ -258,7 +280,7 @@ if [ -n "$SS" ] && [ ! -s $W/system_logcat.txt ]; then
 fi
 echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
 [ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }
-echo "=== bridge ==="; grep -E "HAL-only|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 10
+echo "=== bridge ==="; grep -E "HAL-only|apex|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 10
 echo "=== properties ==="; tail -n 20 $W/propd.log
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
     echo "RESULT: system_server running"

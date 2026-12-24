@@ -471,6 +471,51 @@ static int translate(int src, const struct binder_transaction_data *tr, pbuf_t *
     return 0;
 }
 
+// The guest's own apexservice: a fixed list of the GSI's APEXes, read from
+// "-apex=<file>" lines of name|path|versionCode. The host's apexd describes
+// HyperOS's modules and must not be used.
+#define APEX_IFACE "android.apex.IApexService"
+static struct apex { char name[128], path[256]; long long version; } g_apex[160];
+static int g_napex;
+
+static void load_apex_list(const char *file) {
+    FILE *f = fopen(file, "r");
+    char line[512];
+    while (f && g_napex < 160 && fgets(line, sizeof line, f))
+        if (sscanf(line, "%127[^|]|%255[^|]|%lld", g_apex[g_napex].name, g_apex[g_napex].path,
+                   &g_apex[g_napex].version) == 3)
+            g_napex++;
+    if (f) fclose(f);
+    LOG("%s: %d APEXes listed", APEX_IFACE, g_napex);
+}
+
+// Method numbers follow IApexService.aidl: 7 getActivePackages, 8 getAllPackages.
+// Everything else gets "no error, nothing": an empty list or no result.
+static void apex_reply(pbuf_t *p, uint32_t code) {
+    pb_i32(p, 0);  // no exception
+    if (code != 7 && code != 8) {
+        LOG("apexservice: code %u answered empty", code);
+        pb_i32(p, 0);
+        return;
+    }
+    pb_i32(p, g_napex);
+    for (int i = 0; i < g_napex; i++) {
+        pb_i32(p, 1);  // non-null
+        size_t start = p->len;
+        pb_i32(p, 0);  // parcelable size, filled in below
+        pb_str16(p, g_apex[i].name);
+        pb_str16(p, g_apex[i].path);
+        pb_str16(p, g_apex[i].path);
+        pb_i32(p, (int32_t)(g_apex[i].version & 0xffffffff));
+        pb_i32(p, (int32_t)(g_apex[i].version >> 32));
+        pb_str16(p, "");
+        pb_i32(p, 1);  // isFactory
+        pb_i32(p, 1);  // isActive
+        int32_t size = (int32_t)(p->len - start);
+        memcpy(p->data + start, &size, 4);
+    }
+}
+
 static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) {
     if (tr->flags & TF_ONE_WAY) return;
     pbuf_t p = {0};
@@ -478,6 +523,9 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         send_reply(ctx, &p, 0, 0);
     } else if (tr->code == INTERFACE_TRANSACTION) {
         pb_str16(&p, nd->stub);
+        send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, APEX_IFACE)) {
+        apex_reply(&p, tr->code);
         send_reply(ctx, &p, 0, 0);
     } else if (nd->answers) {
         pb_i32(&p, nd->answer);
@@ -1091,6 +1139,8 @@ int main(int argc, char **argv) {
     for (int a = 4; a < argc; a++) {
         if (!strcmp(argv[a], "-v")) {
             g_verbose = 1;
+        } else if (!strncmp(argv[a], "-apex=", 6)) {
+            load_apex_list(argv[a] + 6);
         } else if (!strcmp(argv[a], "-hal")) {
             g_hal_only = 1;
             LOG("HAL-only: host framework services hidden from the guest");
@@ -1131,6 +1181,11 @@ int main(int argc, char **argv) {
         // never waits for it and no stub is needed.
         LOG("guest stub %s: %s", STUBS[i].name, ex == 0 ? "registered" : "not declared on this device, skipped");
         names_add(&g_guest_owned, STUBS[i].name);
+    }
+    if (g_napex) {
+        int ex = sm_add(GUEST, "apexservice", make_stub(APEX_IFACE), 0x0c);
+        LOG("guest stub apexservice: %s", ex == 0 ? "registered" : "registration failed");
+        names_add(&g_guest_owned, "apexservice");
     }
     sync_once(1);
     FILE *f = fopen(argv[3], "w");
