@@ -13,6 +13,7 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | pass, 0 failures |
 | hl_bridge_test.sh | service bridge to host HALs | pass, patched bridge |
 | hl_security_test.sh | guest keystore2 and gatekeeperd | pass |
+| hl_display_test.sh | screen handover to guest SurfaceFlinger and back | not run |
 
 Next: port the screen switch (zygote, SurfaceFlinger handover, return path). The GSI has no software KeyMint/Gatekeeper HAL.
 
