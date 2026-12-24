@@ -166,7 +166,24 @@ done
 rm -f $W/zygote_logcat.txt $W/system_logcat.txt
 host_ss=$(pidof system_server 2>/dev/null)
 since=$(date "+%m-%d %H:%M:%S.000")
-"$BB" chroot $R /data/zygote_exec > $W/zygote.log 2>&1 &
+# Run zygote in a child mount namespace whose root is the guest rootfs. With
+# plain chroot, /proc/self/fd still reports /data/local/tmp/hl_a17/rootfs/apex/...,
+# which Android 17's Zygote fd allowlist rejects at forkSystemServer. pivot_root
+# changes the namespace root too, so the same files appear as /apex/... and
+# /system/framework/... . The old host root is moved onto an existing guest
+# directory and lazily unmounted before zygote starts.
+PUT=
+for d in mnt postinstall; do
+    [ -d "$R/$d" ] && { PUT=$d; break; }
+done
+[ -n "$PUT" ] || die "no guest directory available for pivot_root"
+{
+    echo '#!/system/bin/sh'
+    echo "/system/bin/umount -l /$PUT 2>/dev/null || /system/bin/toybox umount -l /$PUT 2>/dev/null"
+    echo 'exec /data/zygote_exec'
+} > "$R/data/zygote_launch.sh"
+chmod 755 "$R/data/zygote_launch.sh"
+"$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' pivot_root . '$PUT' || exit 1; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 i=0
 while [ $i -lt 90 ] && kill -0 $ZY 2>/dev/null; do

@@ -15,9 +15,9 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_security_test.sh | guest keystore2 and gatekeeperd | pass |
 | hl_display_test.sh | screen handover to guest SurfaceFlinger and back | pass: LineageOS animation shown, HyperOS restarted |
 | hl_zygote_test.sh | Android 17 zygote class and resource preload | pass: 18595 classes preloaded in 457 ms |
-| hl_system_test.sh | guest zygote sockets and first system_server | zygote reaches forkSystemServer, then aborts; fd leak fix needs rerun |
+| hl_system_test.sh | guest zygote sockets and first system_server | zygote aborts at forkSystemServer: chroot leaves `/proc/self/fd` as `/data/local/tmp/hl_a17/rootfs/...`; pivoted root fix ready to test |
 
-Next: rerun `hl_system_test.sh` with the rebuilt `zygote_exec` and read the abort message. The GSI has no software KeyMint/Gatekeeper HAL.
+Next: rerun `hl_system_test.sh` (script only, same `zygote_exec`). With pivot_root, fd 7 `core-oj.jar` reports as `/apex/com.android.art/javalib/core-oj.jar`, which Android 17's Zygote fd allowlist accepts. Last run: HyperOS `system_server` stayed at pid 3392. The GSI has no software KeyMint/Gatekeeper HAL.
 
 All test scripts refuse to run unless the device is Xiaomi 15 (`dada`) with a HyperOS property set; `hl_system_test.sh` also reports whether HyperOS's `system_server` kept the same pid after the test.
 
