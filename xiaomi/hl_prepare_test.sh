@@ -9,6 +9,7 @@ BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
+{ [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 [ -f $W/system.img ] || { echo "Run hl_gsi_check.sh first"; exit 1; }
 if [ "$1" != "--inside" ]; then
     echo "Testing (a few minutes)..."

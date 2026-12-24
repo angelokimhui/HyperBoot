@@ -11,6 +11,7 @@ SRC=/sdcard/Download/ol_bridge
 R=$W/rootfs
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
+{ [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 if [ "$1" != "--inside" ]; then
     [ -f $SRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge in Download and $W/system.img"; exit 1; }
     for m in REFUSED android.hardware.biometrics.; do

@@ -9,6 +9,7 @@ W=/data/local/tmp/hl_a17
 SRC=/sdcard/Download/ol_bridge
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
+{ [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 if [ "$1" != "--inside" ]; then
     [ -f $SRC ] || { echo "Put ol_bridge in Download first"; exit 1; }
     mkdir -p $W && cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1

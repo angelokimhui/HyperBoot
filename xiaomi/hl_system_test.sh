@@ -12,15 +12,34 @@ R=$W/rootfs
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
 if [ "$1" != "--inside" ]; then
+    device=$(getprop ro.product.device 2>/dev/null)
+    hyper=$(getprop ro.mi.os.version.name 2>/dev/null)
+    [ -n "$hyper" ] || hyper=$(getprop ro.miui.ui.version.name 2>/dev/null)
+    [ -n "$hyper" ] || hyper=$(getprop ro.mi.os.version.code 2>/dev/null)
+    [ -n "$hyper" ] || hyper=$(getprop ro.mi.os.version.incremental 2>/dev/null)
+    [ "$device" = dada ] && [ -n "$hyper" ] || {
+        echo "Refusing: this test targets Xiaomi 15 (dada) running HyperOS; found device '$device', HyperOS '$hyper'."
+        exit 1
+    }
     [ -f $SRC ] && [ -f $ZSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge and zygote_exec in Download and $W/system.img"; exit 1; }
     for m in REFUSED android.hardware.biometrics.; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
     cp $ZSRC $W/zygote_exec && chmod 755 $W/zygote_exec || exit 1
-    echo "Testing (a few minutes)..."
+    host_ss_before=$(pidof system_server 2>/dev/null)
+    echo "Target: Xiaomi 15 (dada), HyperOS $hyper. Testing (a few minutes)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
-    grep -E "^(RESULT|guest|FAIL)" "$OUT"
+    host_ss_after=$(pidof system_server 2>/dev/null)
+    {
+        echo "target: Xiaomi 15 ($device), HyperOS $hyper"
+        if [ -n "$host_ss_after" ] && [ "$host_ss_before" = "$host_ss_after" ]; then
+            echo "HyperOS system_server: still running (pid $host_ss_after)"
+        else
+            echo "HyperOS system_server: CHANGED ($host_ss_before -> $host_ss_after)"
+        fi
+    } >> "$OUT"
+    grep -E "^(RESULT|guest|FAIL|HyperOS)" "$OUT"
     echo "Saved: $OUT"
     exit 0
 fi
@@ -144,6 +163,7 @@ for x in keystore2:$KS gatekeeperd:$GK credstore:$CS; do
     if kill -0 $p 2>/dev/null; then echo "guest ${x%:*}: running"; else echo "guest ${x%:*}: EXITED"; fi
 done
 
+rm -f $W/zygote_logcat.txt $W/system_logcat.txt
 host_ss=$(pidof system_server 2>/dev/null)
 since=$(date "+%m-%d %H:%M:%S.000")
 "$BB" chroot $R /data/zygote_exec > $W/zygote.log 2>&1 &
@@ -169,13 +189,14 @@ timeout 15 logcat -d --pid=$ZY -T "$since" > $W/zygote_logcat.txt 2>/dev/null
 if [ -n "$SS" ]; then
     timeout 15 logcat -d --pid=$SS -T "$since" > $W/system_logcat.txt 2>/dev/null
 fi
-echo "=== guest services ==="
-for s in activity package window; do echo "$s: $(timeout 5 service check $s 2>&1 | tail -n 1)"; done
-
 echo "=== zygote stderr ==="; tail -n 30 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
-echo "=== zygote logcat ==="; tail -n 25 $W/zygote_logcat.txt
+echo "=== zygote logcat ==="; tail -n 120 $W/zygote_logcat.txt
+if [ -f $W/zygote_logcat.txt ]; then
+    echo "=== zygote crash lines ==="
+    grep -E "Abort message|Check failed|Not allowlisted|Socket name|Unable to fetch|System server process|Failed to reach|FATAL|Fatal signal|F zygote64" $W/zygote_logcat.txt | head -n 80
+fi
 echo "=== system_server logcat ==="; tail -n 150 $W/system_logcat.txt 2>/dev/null
-echo "=== denials ==="; dmesg | grep -E "avc:.*(app_process|zygote|system_server|hl_a17)" | tail -n 15
+echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)" | tail -n 15
 echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
     echo "RESULT: system_server running"
