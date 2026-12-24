@@ -62,7 +62,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file)"
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
@@ -179,6 +179,9 @@ since=$(date "+%m-%d %H:%M:%S.000")
 # member, that unshare frees the namespace and detaches its mounts, so the
 # already-open APEX fds resolve relative to their own mount (/javalib/...).
 # Keep the launcher shell waiting in the namespace while zygote runs.
+# system_server's child specialization needs a writable /mnt/user/0
+# (MountEmulatedStorage), so provide a fresh tmpfs /mnt after unmounting the
+# old host root.
 PUT=
 for d in mnt postinstall; do
     [ -d "$R/$d" ] && { PUT=$d; break; }
@@ -187,6 +190,8 @@ done
 {
     echo '#!/system/bin/sh'
     echo "/system/bin/umount -l /$PUT 2>/dev/null || /system/bin/toybox umount -l /$PUT 2>/dev/null"
+    echo "/system/bin/mount -t tmpfs tmpfs /mnt 2>/dev/null || /system/bin/toybox mount -t tmpfs tmpfs /mnt 2>/dev/null"
+    echo '/system/bin/mkdir -p /mnt/user'
     echo '/data/zygote_exec &'
     echo 'echo $! > /data/zygote.pid'
     echo 'wait'
