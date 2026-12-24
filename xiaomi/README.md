@@ -11,9 +11,10 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_binder_test.sh | second binderfs | pass |
 | hl_gsi_check.sh | GSI contents and mount | pass after `ksu_file` label |
 | hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | pass, 0 failures |
-| hl_bridge_test.sh | service bridge to host HALs | pass with upstream binary |
+| hl_bridge_test.sh | service bridge to host HALs | pass, patched bridge |
+| hl_security_test.sh | guest keystore2 and gatekeeperd | pass |
 
-Next: binder bridge test. The GSI has no software KeyMint/Gatekeeper HAL.
+Next: port the screen switch (zygote, SurfaceFlinger handover, return path). The GSI has no software KeyMint/Gatekeeper HAL.
 
 Use the `ol_bridge` built by the "Build ol_bridge" workflow. It refuses delete-all calls to Gatekeeper/KeyMint.
 Before starting guest `gatekeeperd`, also create `.coldboot` in its data directory.
