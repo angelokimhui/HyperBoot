@@ -21,4 +21,7 @@ SYSROOT="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot"
 "$CC" --target=aarch64-linux-android34 --sysroot="$SYSROOT" -static -O2 -Wall -Wextra -Wno-unused-parameter \
     -o "$PROJECT_DIR/assets/zygote_exec" "$PROJECT_DIR/native/zygote_exec.c"
 "$BIN/llvm-strip" "$PROJECT_DIR/assets/zygote_exec" 2>/dev/null || true
-echo "Built assets/ol_bridge and assets/zygote_exec"
+"$CC" --target=aarch64-linux-android34 --sysroot="$SYSROOT" -static -O2 -Wall -Wextra -Wno-unused-parameter \
+    -o "$PROJECT_DIR/assets/propd" "$PROJECT_DIR/native/propd.c"
+"$BIN/llvm-strip" "$PROJECT_DIR/assets/propd" 2>/dev/null || true
+echo "Built assets/ol_bridge, assets/zygote_exec and assets/propd"

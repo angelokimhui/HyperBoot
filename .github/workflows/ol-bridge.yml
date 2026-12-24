@@ -18,3 +18,7 @@ jobs:
         with:
           name: zygote_exec
           path: assets/zygote_exec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: propd
+          path: assets/propd

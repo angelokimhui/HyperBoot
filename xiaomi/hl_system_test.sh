@@ -1,13 +1,14 @@
 #!/system/bin/sh
 # Starts the Android 17 zygote inside the GSI with its own sockets and lets it
 # fork the first system_server, while HyperOS keeps running. No screen switch.
-# Needs ol_bridge and zygote_exec in Download and system.img from hl_gsi_check.sh.
+# Needs ol_bridge, zygote_exec and propd in Download and system.img from hl_gsi_check.sh.
 # Run: su -c sh /sdcard/Download/hl_system_test.sh
 OUT=/sdcard/Download/hl_system_test.txt
 BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
 SRC=/sdcard/Download/ol_bridge
 ZSRC=/sdcard/Download/zygote_exec
+PSRC=/sdcard/Download/propd
 R=$W/rootfs
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
@@ -21,12 +22,13 @@ if [ "$1" != "--inside" ]; then
         echo "Refusing: this test targets Xiaomi 15 (dada) running HyperOS; found device '$device', HyperOS '$hyper'."
         exit 1
     }
-    [ -f $SRC ] && [ -f $ZSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge and zygote_exec in Download and $W/system.img"; exit 1; }
+    [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"; exit 1; }
     for m in REFUSED android.hardware.biometrics.; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
     cp $ZSRC $W/zygote_exec && chmod 755 $W/zygote_exec || exit 1
+    cp $PSRC $W/propd && chmod 755 $W/propd || exit 1
     host_ss_before=$(pidof system_server 2>/dev/null)
     echo "Target: Xiaomi 15 (dada), HyperOS $hyper. Testing (a few minutes)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
@@ -44,7 +46,7 @@ if [ "$1" != "--inside" ]; then
     exit 0
 fi
 P=$W/binderfs
-BR= SM= ZY= SS= KS= GK= CS=
+BR= SM= ZY= SS= KS= GK= CS= PD=
 killtree() {
     for c in $(cat /proc/$1/task/$1/children 2>/dev/null); do killtree $c; done
     kill -9 $1 2>/dev/null
@@ -52,17 +54,17 @@ killtree() {
 cleanup() {
     [ -n "$ZY" ] && killtree $ZY
     [ -n "$SS" ] && kill -9 $SS 2>/dev/null
-    for p in $CS $GK $KS $SM $BR; do kill -9 $p 2>/dev/null; done
+    for p in $CS $GK $KS $PD $SM $BR; do kill -9 $p 2>/dev/null; done
     sleep 1
     umount -l $R 2>/dev/null
     for d in binder hwbinder vndbinder; do umount -l /dev/binderfs/$d 2>/dev/null; done
     umount -l $P 2>/dev/null
-    rm -rf $W/bridge_ready $W/payload $W/zygote_exec
+    rm -rf $W/bridge_ready $W/payload $W/zygote_exec $W/propd
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user)"
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
@@ -130,6 +132,15 @@ mount --bind /proc $R/proc
 mount --bind /sys $R/sys
 mount --rbind /linkerconfig $R/linkerconfig
 for d in vendor odm vendor_dlkm; do [ -d /$d ] && mount --bind /$d $R/$d; done
+
+# The guest's own property area and property_service. Everything started below
+# reads and writes these, never HyperOS's.
+$W/propd $R > $W/propd.log 2>&1 &
+PD=$!
+i=0
+while [ ! -S $R/dev/socket/property_service ] && kill -0 $PD 2>/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i + 1)); done
+[ -S $R/dev/socket/property_service ] || { cat $W/propd.log; die "property service not ready"; }
+grep "properties (" $W/propd.log
 
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage
 export ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n
@@ -247,6 +258,7 @@ if [ -n "$SS" ] && [ ! -s $W/system_logcat.txt ]; then
 fi
 echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
 echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
+echo "=== properties ==="; tail -n 20 $W/propd.log
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
     echo "RESULT: system_server running"
 elif kill -0 $ZY 2>/dev/null; then
