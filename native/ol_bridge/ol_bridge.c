@@ -891,6 +891,11 @@ static const char *DENY[] = {
     "android.system.keystore2.",
     "android.security.",
     "android.service.gatekeeper.",
+    // Fingerprint and face templates belong to the host. A guest with an empty
+    // biometric database could delete them as unknown.
+    "android.hardware.biometrics.",
+    "vendor.xiaomi.hardware.fingerprintextension.",
+    "vendor.qti.hardware.fingerprint.",
     "vold",
     "credstore",
     "gsiservice",
