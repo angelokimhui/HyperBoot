@@ -33,11 +33,11 @@ chcon u:object_r:ksu_file:s0 $W/art.img 2>/dev/null
 mkdir -p $R/apex/com.android.art
 mount -o ro,loop $W/art.img $R/apex/com.android.art || die "art mount"
 mount -t tmpfs tmpfs $R/data || die "tmpfs /data"
-cp "$BB" $R/data/bb && chmod 755 $R/data/bb || die "copy busybox"
+cp "$BB" $R/data/busybox && chmod 755 $R/data/busybox || die "copy busybox"
 mount --bind /proc $R/proc || die "bind /proc"
 
 cat > $R/data/dump.sh <<'EOS'
-B=/data/bb
+B=/data/busybox
 echo "=== $1 ==="
 for f in /system/build.prop /apex/com.android.art/javalib/core-oj.jar; do
     exec 9<"$f" || continue
@@ -47,14 +47,14 @@ done
 $B grep -E ' / | /apex| /mnt ' /proc/self/mountinfo
 EOS
 
-"$BB" chroot $R /data/bb sh /data/dump.sh chroot
+"$BB" chroot $R /data/busybox sh /data/dump.sh chroot
 cd $R || die "cd rootfs"
 "$BB" unshare -m --propagation private "$BB" sh -c '
 "$1" pivot_root . mnt || { echo "DIAG FAIL: pivot_root"; exit 1; }
 cd /
-/data/bb sh /data/dump.sh pivot-before-umount
-/data/bb umount -l /mnt || echo "DIAG FAIL: umount old root"
-/data/bb sh /data/dump.sh pivot-after-umount
+/data/busybox sh /data/dump.sh pivot-before-umount
+/data/busybox umount -l /mnt || echo "DIAG FAIL: umount old root"
+/data/busybox sh /data/dump.sh pivot-after-umount
 ' sh "$BB"
 cd /
 echo "DIAG DONE"
