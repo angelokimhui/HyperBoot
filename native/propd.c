@@ -26,6 +26,7 @@
 #include <sys/system_properties.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 // init-only parts of bionic, available from the static libc.
@@ -177,6 +178,22 @@ static void serve(int c) {
     send(c, &res, 4, MSG_NOSIGNAL);
 }
 
+// Guest processes run in the host policy's Android domains (system_server and
+// so on), which only reach init's property files and socket under init's labels.
+static void label(const char *path, const char *context) {
+    if (lsetxattr(path, "security.selinux", context, strlen(context) + 1, 0))
+        fprintf(stderr, "propd: label %s %s: %s\n", path, context, strerror(errno));
+}
+
+// Label for sockets this thread creates next; NULL restores the default. It
+// decides who may "connectto" them.
+static void socket_context(const char *context) {
+    int fd = open("/proc/thread-self/attr/sockcreate", O_WRONLY);
+    if (fd < 0 || write(fd, context, context ? strlen(context) + 1 : 0) < 0)
+        fprintf(stderr, "propd: sockcreate: %s\n", strerror(errno));
+    if (fd >= 0) close(fd);
+}
+
 static int dir_empty(const char *path) {
     DIR *d = opendir(path);
     struct dirent *e;
@@ -215,6 +232,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     chmod(DIR_PROPS, 0711);
+    label(DIR_PROPS, "u:object_r:properties_device:s0");
     fd = open(INFO, O_WRONLY | O_CREAT | O_EXCL, 0444);
     if (fd < 0 || write(fd, info, len) != len) {
         perror("propd: write property_info");
@@ -222,6 +240,7 @@ int main(int argc, char **argv) {
     }
     fchmod(fd, 0444);
     close(fd);
+    label(INFO, "u:object_r:property_info:s0");
     // A failure here can be just a label that could not be set; the adds below
     // show whether the area works.
     if (__system_property_area_init())
@@ -240,7 +259,11 @@ int main(int argc, char **argv) {
     if (!added) return 1;
 
     struct sockaddr_un addr;
+    label("/dev/socket", "u:object_r:socket_device:s0");
+    chmod("/dev/socket", 0755);
+    socket_context("u:r:init:s0");
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    socket_context(NULL);
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, SOCK, sizeof(addr.sun_path) - 1);
@@ -249,6 +272,7 @@ int main(int argc, char **argv) {
         perror("propd: socket");
         return 1;
     }
+    label(SOCK, "u:object_r:property_socket:s0");
     for (;;) {
         int c = accept(s, NULL, NULL);
         if (c < 0) continue;

@@ -64,7 +64,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd)"
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd with SELinux labels)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
@@ -257,6 +257,7 @@ if [ -n "$SS" ] && [ ! -s $W/system_logcat.txt ]; then
     awk -v p="$SS" '$3==p' $W/all_logcat.txt | tail -n 150
 fi
 echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
+[ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }
 echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
 echo "=== properties ==="; tail -n 20 $W/propd.log
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
