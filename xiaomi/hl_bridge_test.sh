@@ -1,0 +1,62 @@
+#!/system/bin/sh
+# Bridge test while HyperOS keeps running: private binderfs + second
+# servicemanager + ol_bridge, all inside a private mount namespace.
+# Needs ol_bridge next to this script.
+# Run: su -c sh /sdcard/Download/hl_bridge_test.sh
+OUT=/sdcard/Download/hl_bridge_test.txt
+BB=/data/adb/ksu/bin/busybox
+W=/data/local/tmp/hl_a17
+SRC=/sdcard/Download/ol_bridge
+[ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
+[ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
+if [ "$1" != "--inside" ]; then
+    [ -f $SRC ] || { echo "Put ol_bridge in Download first"; exit 1; }
+    mkdir -p $W && cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
+    echo "Testing (under a minute)..."
+    "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
+    grep -E "^(RESULT|private)" "$OUT"
+    echo "Saved: $OUT"
+    exit 0
+fi
+P=$W/binderfs
+BR= SM=
+cleanup() {
+    [ -n "$BR" ] && kill $BR 2>/dev/null
+    [ -n "$SM" ] && kill $SM 2>/dev/null
+    sleep 1
+    for d in binder hwbinder vndbinder; do umount -l /dev/binderfs/$d 2>/dev/null; done
+    umount -l $P 2>/dev/null
+    rm -f $W/bridge_ready
+}
+trap cleanup EXIT INT TERM
+mkdir -p $P
+rm -f $W/bridge_ready
+mount -t binder binder $P || { echo "RESULT: binderfs failed"; exit 1; }
+chmod 666 $P/binder $P/hwbinder $P/vndbinder
+$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
+BR=$!
+sleep 0.5
+for d in binder hwbinder vndbinder; do
+    mount --bind $P/$d /dev/binderfs/$d || { echo "RESULT: bind $d failed"; exit 1; }
+done
+/system/bin/servicemanager > $W/sm.log 2>&1 &
+SM=$!
+i=0
+while [ ! -f $W/bridge_ready ] && kill -0 $BR 2>/dev/null && [ $i -lt 90 ]; do sleep 0.5; i=$((i + 1)); done
+ready=no; [ -f $W/bridge_ready ] && ready=yes
+echo "private registry: $(timeout 10 service list 2>&1 | head -n 1)"
+for s in android.hardware.graphics.composer3.IComposer/default android.hardware.graphics.allocator.IAllocator/default \
+    android.hardware.security.keymint.IKeyMintDevice/default android.hardware.security.keymint.IKeyMintDevice/strongbox \
+    android.hardware.gatekeeper.IGatekeeper/default android.hardware.weaver.IWeaver/default \
+    android.system.keystore2.IKeystoreService/default vold lock_settings; do
+    echo "$s: $(timeout 5 service check $s 2>&1 | tail -n 1)"
+done
+echo "=== dumpsys battery via bridge ==="
+timeout 10 dumpsys battery 2>&1 | head -n 6
+echo "=== weaver stub call (must fail, not hang) ==="
+timeout 5 service call android.hardware.weaver.IWeaver/default 1 2>&1 | head -n 2
+echo "=== bridge log ==="
+grep -vE "host->guest [^ ]+ \(stability" $W/bridge.log | head -n 80
+echo "=== servicemanager log ==="; tail -n 15 $W/sm.log
+echo "=== denials ==="; dmesg | grep -E "avc:.*(servicemanager|ol_bridge|binder)" | tail -n 15
+echo "RESULT: bridge ready=$ready"

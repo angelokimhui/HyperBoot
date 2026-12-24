@@ -10,6 +10,7 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_probe.sh | device info | done |
 | hl_binder_test.sh | second binderfs | pass |
 | hl_gsi_check.sh | GSI contents and mount | pass after `ksu_file` label |
-| hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | not run |
+| hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | pass, 0 failures |
+| hl_bridge_test.sh | service bridge to host HALs | not run |
 
 Next: binder bridge test. The GSI has no software KeyMint/Gatekeeper HAL.
