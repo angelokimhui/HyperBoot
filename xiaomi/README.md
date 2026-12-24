@@ -15,8 +15,9 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_security_test.sh | guest keystore2 and gatekeeperd | pass |
 | hl_display_test.sh | screen handover to guest SurfaceFlinger and back | pass: LineageOS animation shown, HyperOS restarted |
 | hl_zygote_test.sh | Android 17 zygote class and resource preload | pass: 18595 classes preloaded in 457 ms |
+| hl_system_test.sh | guest zygote sockets and first system_server | untested |
 
-Next: give the guest zygote a socket and start system_server. The GSI has no software KeyMint/Gatekeeper HAL.
+Next: run `hl_system_test.sh` and check how far system_server gets. The GSI has no software KeyMint/Gatekeeper HAL.
 
-Use the `ol_bridge` built by the "Build ol_bridge" workflow. It refuses delete-all calls to Gatekeeper/KeyMint.
+Use the `ol_bridge` and `zygote_exec` built by the "Build ol_bridge" workflow. `ol_bridge` refuses delete-all calls to Gatekeeper/KeyMint; `zygote_exec` creates the guest zygote sockets and starts zygote with `--start-system-server`.
 Before starting guest `gatekeeperd`, also create `.coldboot` in its data directory.
