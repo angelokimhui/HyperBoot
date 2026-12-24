@@ -40,7 +40,7 @@ dry|go)
     "$BB" setsid "$BB" sh -c "sleep 240; [ -f $FLAG ] && { echo 'deadman reboot' >> $LOG; sync; reboot; sleep 30; echo b > /proc/sysrq-trigger; }" </dev/null >/dev/null 2>&1 &
     "$BB" unshare -m --propagation private "$BB" sh $W/display.sh --inside go
     # Backstop in case the inner script died before restoring.
-    for s in surfaceflinger zygote zygote_secondary; do setprop ctl.start $s; done
+    for s in surfaceflinger zygote; do setprop ctl.start $s; done
     i=0
     while [ $i -lt 45 ]; do
         sleep 2; i=$((i + 1))
@@ -67,7 +67,7 @@ restore() {
     if [ -n "$STOPPED" ]; then
         STOPPED=
         [ -n "$HOLD" ] && kill $HOLD 2>/dev/null
-        for s in surfaceflinger zygote zygote_secondary; do setprop ctl.start $s; done
+        for s in surfaceflinger zygote; do setprop ctl.start $s; done
         echo hl_test > /sys/power/wake_unlock
         echo "$(date +%T) HyperOS services started"
     fi
@@ -112,8 +112,8 @@ for d in vendor odm vendor_dlkm; do mount --bind /$d $R/$d; done
 since=$(date "+%m-%d %H:%M:%S.000")
 echo hl_test > /sys/power/wake_lock
 STOPPED=1
-for s in zygote zygote_secondary surfaceflinger; do setprop ctl.stop $s; done
-"$BB" sh -c 'while true; do for s in zygote zygote_secondary surfaceflinger; do [ "$(getprop init.svc.$s)" = running ] && setprop ctl.stop $s; done; sleep 1; done' &
+for s in zygote surfaceflinger; do setprop ctl.stop $s; done
+"$BB" sh -c 'while true; do for s in zygote surfaceflinger; do [ "$(getprop init.svc.$s)" = running ] && setprop ctl.stop $s; done; sleep 1; done' &
 HOLD=$!
 sleep 4
 echo "$(date +%T) HyperOS UI stopped"

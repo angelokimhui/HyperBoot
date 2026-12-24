@@ -1,7 +1,7 @@
 # Xiaomi 15 (dada) port: work in progress
 
 Target: HyperOS OS4.0.1.0 (Android 17), KernelSU, LineageOS 24.0 EXT4 GSI.
-This does not boot LineageOS yet. Do not run the upstream app or `assets/` scripts on this phone.
+This does not boot LineageOS yet (only its boot animation). Do not run the upstream app or `assets/` scripts on this phone.
 
 Run in order with `su -c sh <script>`; each saves a .txt in Download.
 
@@ -13,9 +13,9 @@ Run in order with `su -c sh <script>`; each saves a .txt in Download.
 | hl_prepare_test.sh | rootfs, vendor binds, guest APEX mounts | pass, 0 failures |
 | hl_bridge_test.sh | service bridge to host HALs | pass, patched bridge |
 | hl_security_test.sh | guest keystore2 and gatekeeperd | pass |
-| hl_display_test.sh | screen handover to guest SurfaceFlinger and back | not run |
+| hl_display_test.sh | screen handover to guest SurfaceFlinger and back | pass: LineageOS animation shown, HyperOS restarted |
 
-Next: port the screen switch (zygote, SurfaceFlinger handover, return path). The GSI has no software KeyMint/Gatekeeper HAL.
+Next: guest zygote and system_server. The GSI has no software KeyMint/Gatekeeper HAL.
 
 Use the `ol_bridge` built by the "Build ol_bridge" workflow. It refuses delete-all calls to Gatekeeper/KeyMint.
 Before starting guest `gatekeeperd`, also create `.coldboot` in its data directory.
