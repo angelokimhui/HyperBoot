@@ -23,7 +23,7 @@ if [ "$1" != "--inside" ]; then
         exit 1
     }
     [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"; exit 1; }
-    for m in REFUSED android.hardware.biometrics.; do
+    for m in REFUSED android.hardware.biometrics. HAL-only; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
@@ -64,14 +64,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd with SELinux labels)"
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file + /mnt/user + propd with SELinux labels + HAL-only bridge)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
 rm -f $W/bridge_ready
 mount -t binder binder $P || die "binderfs failed"
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready > $W/bridge.log 2>&1 &
+$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -hal > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 for d in binder hwbinder vndbinder; do mount --bind $P/$d /dev/binderfs/$d || die "bind $d failed"; done
@@ -258,7 +258,7 @@ if [ -n "$SS" ] && [ ! -s $W/system_logcat.txt ]; then
 fi
 echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
 [ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }
-echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
+echo "=== bridge ==="; grep -E "HAL-only|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 10
 echo "=== properties ==="; tail -n 20 $W/propd.log
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
     echo "RESULT: system_server running"

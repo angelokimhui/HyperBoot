@@ -911,6 +911,17 @@ static int denied(const char *name) {
     return 0;
 }
 
+// -hal: give the guest only host hardware services. Its system_server must not
+// find HyperOS's framework services ("display", "activity", ...) before it has
+// registered its own: the formats differ and calls would change host state.
+static int g_hal_only;
+static int hidden(const char *name) {
+    if (denied(name)) return 1;
+    if (!g_hal_only) return 0;
+    if (!strncmp(name, "android.system.suspend.", 23)) return 0;
+    return !strchr(name, '/') || (strncmp(name, "android.hardware.", 17) && strncmp(name, "vendor.", 7));
+}
+
 static struct { const char *name; const char *iface; } STUBS[] = {
     {"android.hardware.weaver.IWeaver/default", "android.hardware.weaver.IWeaver"},
     {"android.hardware.authsecret.IAuthSecret/default", "android.hardware.authsecret.IAuthSecret"},
@@ -948,7 +959,7 @@ static void sync_once(int initial) {
     // host -> guest
     for (size_t i = 0; i < hn.n; i++) {
         const char *n = hn.v[i];
-        if (denied(n) || names_has(&g_to_host, n) || names_has(&g_guest_owned, n) || names_has(&g_failed, n)) continue;
+        if (hidden(n) || names_has(&g_to_host, n) || names_has(&g_guest_owned, n) || names_has(&g_failed, n)) continue;
         uint32_t prev;
         int mirrored = mirror_get(&g_to_guest, n, &prev);
         if (!mirrored && names_has(&gn, n)) continue;  // the guest provides its own
@@ -992,7 +1003,7 @@ static void sync_once(int initial) {
     for (size_t i = 0; i < g_lazy.n; i++) {
         const char *n = g_lazy.v[i];
         uint32_t tmp;
-        if (denied(n) || names_has(&hn, n) || names_has(&gn, n) || mirror_get(&g_to_guest, n, &tmp) ||
+        if (hidden(n) || names_has(&hn, n) || names_has(&gn, n) || mirror_get(&g_to_guest, n, &tmp) ||
             names_has(&g_failed, n) || names_has(&g_guest_owned, n))
             continue;
         node_t *nd = calloc(1, sizeof *nd);
@@ -1080,6 +1091,9 @@ int main(int argc, char **argv) {
     for (int a = 4; a < argc; a++) {
         if (!strcmp(argv[a], "-v")) {
             g_verbose = 1;
+        } else if (!strcmp(argv[a], "-hal")) {
+            g_hal_only = 1;
+            LOG("HAL-only: host framework services hidden from the guest");
         } else {
             // File with one on-demand host service name per line.
             FILE *lf = fopen(argv[a], "r");
