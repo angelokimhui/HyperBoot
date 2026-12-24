@@ -172,6 +172,12 @@ since=$(date "+%m-%d %H:%M:%S.000")
 # changes the namespace root too, so the same files appear as /apex/... and
 # /system/framework/... . The old host root is moved onto an existing guest
 # directory and lazily unmounted before zygote starts.
+#
+# Zygote opens the boot jars during preload, then nativeInitNativeState calls
+# unshare(CLONE_NEWNS) before forking. If this namespace has only zygote as a
+# member, that unshare frees the namespace and detaches its mounts, so the
+# already-open APEX fds resolve relative to their own mount (/javalib/...).
+# Keep the launcher shell waiting in the namespace while zygote runs.
 PUT=
 for d in mnt postinstall; do
     [ -d "$R/$d" ] && { PUT=$d; break; }
@@ -180,7 +186,8 @@ done
 {
     echo '#!/system/bin/sh'
     echo "/system/bin/umount -l /$PUT 2>/dev/null || /system/bin/toybox umount -l /$PUT 2>/dev/null"
-    echo 'exec /data/zygote_exec'
+    echo '/data/zygote_exec &'
+    echo 'wait'
 } > "$R/data/zygote_launch.sh"
 chmod 755 "$R/data/zygote_launch.sh"
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' pivot_root . '$PUT' || exit 1; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
