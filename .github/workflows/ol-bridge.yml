@@ -1,0 +1,16 @@
+name: Build ol_bridge
+on:
+  push:
+    branches: [xiaomi-15]
+    paths: ['native/**', '.github/workflows/ol-bridge.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash native/build_native.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ol_bridge
+          path: assets/ol_bridge

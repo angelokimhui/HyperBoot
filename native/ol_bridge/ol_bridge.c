@@ -519,6 +519,30 @@ static int swallow_guest_call(const struct binder_transaction_data *tr) {
     return 0;
 }
 
+// Calls that erase secure-hardware state shared with the host. gatekeeperd
+// calls deleteAllUsers on its first start with an empty data directory, which
+// through this bridge would reach the host's TEE.
+static const struct { const char *iface; uint32_t code; } REFUSE[] = {
+    {"android.hardware.gatekeeper.IGatekeeper", 1},        // deleteAllUsers
+    {"android.hardware.gatekeeper.IGatekeeper", 2},        // deleteUser
+    {"android.hardware.security.keymint.IKeyMintDevice", 8},  // deleteAllKeys
+    {"android.hardware.security.keymint.IKeyMintDevice", 9},  // destroyAttestationIds
+};
+
+static int refuse_guest_call(const struct binder_transaction_data *tr) {
+    rd_t r = {(void *)(uintptr_t)tr->data.ptr.buffer, tr->data_size, 0, NULL, 0};
+    int32_t skip;
+    char desc[128];
+    if (rd_i32(&r, &skip) || rd_i32(&r, &skip) || rd_i32(&r, &skip) || rd_str16(&r, desc, sizeof desc)) return 0;
+    for (size_t i = 0; i < sizeof REFUSE / sizeof REFUSE[0]; i++) {
+        if (tr->code == REFUSE[i].code && !strcmp(desc, REFUSE[i].iface)) {
+            LOG("REFUSED guest call %s/%u", desc, tr->code);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // INetd.ipSecSetEncapSocketOwner(socket, newUid) (code 19, read from Lineage's
 // services.jar INetd$Stub). netd only hands an IPsec UDP-encap socket to newUid
 // if the binder caller owns the socket. The guest system_server (uid 1000)
@@ -692,6 +716,11 @@ static void handle_incoming(int ctx, struct binder_transaction_data *tr) {
             free_buffer(ctx, tr->data.ptr.buffer);
             return;
         }
+    }
+    if (ctx == GUEST && refuse_guest_call(tr)) {
+        if (!(tr->flags & TF_ONE_WAY)) send_reply(ctx, NULL, 0, ST_FAILED_TRANSACTION);
+        free_buffer(ctx, tr->data.ptr.buffer);
+        return;
     }
     if (ctx == GUEST && swallow_guest_call(tr)) {
         free_buffer(ctx, tr->data.ptr.buffer);
@@ -1083,26 +1112,6 @@ int main(int argc, char **argv) {
         // never waits for it and no stub is needed.
         LOG("guest stub %s: %s", STUBS[i].name, ex == 0 ? "registered" : "not declared on this device, skipped");
         names_add(&g_guest_owned, STUBS[i].name);
-    }
-    // Samsung's cameraserver asks Knox edmnativehelper (isCameraEnabled etc.)
-    // before every camera open and waits 5 s for it. One UI's system_server
-    // hosts it, so while Lineage runs the wait times out, and apps give up on
-    // the open before cameraserver does. Every call on it is a policy query
-    // answered with a bare int32 (1 = allowed, which is also cameraserver's
-    // answer when the service is missing), so the bridge answers 1 at once.
-    // It goes away with the bridge, before One UI's system_server returns.
-    {
-        int k;
-        uint32_t h;
-        node_t *own = NULL;
-        int32_t st;
-        if (sm_check(HOST, "edmnativehelper", &k, &h, &own, &st) || k != 1) {
-            node_t *edm = make_stub("mdm.edmnativehelperservice");
-            edm->answers = 1;
-            edm->answer = 1;
-            int ex = sm_add(HOST, "edmnativehelper", edm, 0x0c);
-            LOG("host stub edmnativehelper: %s (%d)", ex == 0 ? "registered" : "failed", ex);
-        }
     }
     sync_once(1);
     FILE *f = fopen(argv[3], "w");
