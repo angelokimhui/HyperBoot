@@ -187,9 +187,11 @@ done
     echo '#!/system/bin/sh'
     echo "/system/bin/umount -l /$PUT 2>/dev/null || /system/bin/toybox umount -l /$PUT 2>/dev/null"
     echo '/data/zygote_exec &'
+    echo 'echo $! > /data/zygote.pid'
     echo 'wait'
 } > "$R/data/zygote_launch.sh"
 chmod 755 "$R/data/zygote_launch.sh"
+rm -f $R/data/zygote.pid
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' pivot_root . '$PUT' || exit 1; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 i=0
@@ -200,6 +202,8 @@ while [ $i -lt 90 ] && kill -0 $ZY 2>/dev/null; do
     done
     [ -n "$SS" ] && break
 done
+ZP=$(cat $R/data/zygote.pid 2>/dev/null)
+echo "guest zygote: ${ZP:-no pid} (launcher pid $ZY)"
 if kill -0 $ZY 2>/dev/null; then echo "guest zygote: running after ${i}s"; else echo "guest zygote: exited after ${i}s"; fi
 if [ -n "$SS" ]; then
     echo "guest system_server: forked (pid $SS)"
@@ -209,7 +213,7 @@ else
     echo "guest system_server: not forked"
 fi
 
-timeout 15 logcat -d --pid=$ZY -T "$since" > $W/zygote_logcat.txt 2>/dev/null
+timeout 15 logcat -d --pid=${ZP:-$ZY} -T "$since" > $W/zygote_logcat.txt 2>/dev/null
 if [ -n "$SS" ]; then
     timeout 15 logcat -d --pid=$SS -T "$since" > $W/system_logcat.txt 2>/dev/null
 fi
