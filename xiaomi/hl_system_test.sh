@@ -62,6 +62,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
+echo "script: xiaomi/hl_system_test.sh (namespace keeper + zygote pid file)"
 
 # Private binder registry, so the guest never talks to HyperOS's directly.
 mkdir -p $P
@@ -219,12 +220,17 @@ if [ -n "$SS" ]; then
 fi
 echo "=== zygote stderr ==="; tail -n 30 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
 echo "=== zygote logcat ==="; tail -n 120 $W/zygote_logcat.txt
+if [ ! -s $W/zygote_logcat.txt ]; then
+    timeout 15 logcat -d -T "$since" > $W/all_logcat.txt 2>/dev/null
+    echo "=== recent logcat fallback (zygote/crash) ==="
+    grep -E "zygote|Zygote|app_process|libc +:|DEBUG|FATAL|Fatal|Abort|allowlist|AndroidRuntime" $W/all_logcat.txt | tail -n 160
+fi
 if [ -f $W/zygote_logcat.txt ]; then
     echo "=== zygote crash lines ==="
     grep -E "Abort message|Check failed|Not allowlisted|Socket name|Unable to fetch|System server process|Failed to reach|FATAL|Fatal signal|F zygote64" $W/zygote_logcat.txt | head -n 80
 fi
 echo "=== system_server logcat ==="; tail -n 150 $W/system_logcat.txt 2>/dev/null
-echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)" | tail -n 15
+echo "=== denials (may include HyperOS) ==="; dmesg | grep -E "avc:.*(app_process|zygote|hl_a17)|app_process.*(segfault|killed)|zygote.*(segfault|killed)" | tail -n 20
 echo "=== bridge ==="; grep -E "REFUSED|fail|died" $W/bridge.log | tail -n 10
 if [ -n "$SS" ] && kill -0 $SS 2>/dev/null; then
     echo "RESULT: system_server running"
