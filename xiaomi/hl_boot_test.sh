@@ -171,7 +171,9 @@ mkdir -p $R/data/dalvik-cache/arm64 $R/data/system/users/0 \
     $R/data/misc/profiles/cur/0 $R/data/misc/profiles/ref/0 \
     $R/data/misc/keystore $R/data/misc/gatekeeper $R/data/misc/credstore \
     $R/data/misc/bluedroid $R/data/misc/bluetooth \
-    $R/data/misc/surfaceflinger \
+    $R/data/misc/surfaceflinger $R/data/misc/installd $R/data/misc/profman \
+    $R/data/media/obb $R/data/app-private $R/data/app-ephemeral $R/data/app-asec \
+    $R/data/app-staging $R/data/app-lib \
     $R/data/anr $R/data/app $R/data/data $R/data/local/tmp \
     $R/data/media/0/Android $R/data/media/0/Download \
     $R/data/resource-cache $R/data/rollback $R/data/incremental
@@ -384,7 +386,7 @@ daemon_logs() {
 }
 if [ "$MODE" = daemons ]; then
     sleep 20
-    for s in installd idmap2d; do
+    for s in installd idmap; do
         echo "$s service: $(timeout 3 service check $s 2>&1 | tail -n 1)"
     done
     daemon_logs
