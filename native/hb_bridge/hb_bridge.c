@@ -553,11 +553,45 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         pb_i32(&p, 0);
         pb_i32(&p, 1);
         send_reply(ctx, &p, 0, 0);
-    } else if (!strcmp(nd->stub, "android.os.IVold") || !strcmp(nd->stub, "android.net.INetd") ||
+    } else if (!strcmp(nd->stub, "android.net.INetd")) {
+        // INetd.interfaceGetCfg (code 81 in the AIDL interface) returns a
+        // non-null InterfaceConfigurationParcel. Replying with the usual
+        // "no error, 0" made the proxy return null and NPE'd WifiHandlerThread
+        // in NetdWrapper.fromStableParcel when setting up wlan0.
+        pb_i32(&p, 0);  // no exception
+        if (tr->code == 81) {
+            char iface[64] = "wlan0", desc[64];
+            rd_t r = {(void *)(uintptr_t)tr->data.ptr.buffer, tr->data_size, 0, NULL, 0};
+            int32_t skip;
+            if (!rd_i32(&r, &skip) && !rd_i32(&r, &skip) && !rd_i32(&r, &skip) &&
+                !rd_str16(&r, desc, sizeof desc) && !rd_str16(&r, iface, sizeof iface) &&
+                iface[0]) {
+                // use the requested interface name
+            } else {
+                strcpy(iface, "wlan0");
+            }
+            pb_i32(&p, 1);  // non-null parcelable
+            size_t start = p.len;
+            pb_i32(&p, 0);  // parcelable size, filled in below
+            pb_str16(&p, iface);
+            pb_str16(&p, "02:00:00:00:00:00");  // hwAddr
+            pb_str16(&p, "192.168.1.2");        // ipv4Addr
+            pb_i32(&p, 24);                     // prefixLength
+            pb_i32(&p, 4);                      // flags: up/broadcast/running/multicast
+            pb_str16(&p, "up");
+            pb_str16(&p, "broadcast");
+            pb_str16(&p, "running");
+            pb_str16(&p, "multicast");
+            int32_t size = (int32_t)(p.len - start);
+            memcpy(p.data + start, &size, 4);
+        } else {
+            pb_i32(&p, 0);
+        }
+        send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, "android.os.IVold") ||
                !strcmp(nd->stub, "android.net.IDnsResolver")) {
-        // "no error, nothing": the real vold works on block devices, the real
-        // netd on the phone's live network rules, and netd normally registers
-        // dnsresolver in the same process.
+        // "no error, nothing": the real vold works on block devices, and netd
+        // normally registers dnsresolver in the same process.
         pb_i32(&p, 0);
         pb_i32(&p, 0);
         send_reply(ctx, &p, 0, 0);
