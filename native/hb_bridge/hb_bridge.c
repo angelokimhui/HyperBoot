@@ -546,6 +546,15 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         pb_i32(&p, 0);
         pb_i32(&p, 0);
         send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, "android.media.IAudioPolicyService") ||
+               !strcmp(nd->stub, "android.media.IAudioFlingerService")) {
+        // AudioSystem's ServiceSingleton waits 5s per call for audioserver. Without
+        // it AudioService does enough failing calls during construction to trip
+        // system_server's 65s Watchdog. Plenty of zeros means binder exception OK
+        // plus empty/default AIDL results (vectors of size 0, ints 0, bools false,
+        // null handles). Audio is not used before the launcher is up.
+        for (int i = 0; i < 1024; i++) pb_i32(&p, 0);
+        send_reply(ctx, &p, 0, 0);
     } else if (nd->answers) {
         pb_i32(&p, nd->answer);
         send_reply(ctx, &p, 0, 0);
@@ -1217,11 +1226,16 @@ int main(int argc, char **argv) {
             // netd registers the "dnsresolver" service as well. Real netd is
             // stubbed, so the resolver service needs its own stub.
             {"dnsresolver", "android.net.IDnsResolver"},
+            // audioserver is not started in the guest. Its absence makes each
+            // AudioSystem call wait 5s for ServiceManager, tripping Watchdog.
+            {"media.audio_policy", "android.media.IAudioPolicyService"},
+            {"media.audio_flinger", "android.media.IAudioFlingerService"},
         };
         for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
             int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);
             const char *tag = !strcmp(LOCAL[i].name, "netd") ? " (netd stub)"
-                            : !strcmp(LOCAL[i].name, "dnsresolver") ? " (dnsresolver stub)" : "";
+                            : !strcmp(LOCAL[i].name, "dnsresolver") ? " (dnsresolver stub)"
+                            : !strncmp(LOCAL[i].name, "media.audio_", 12) ? " (audio stub)" : "";
             LOG("guest stub %s: %s%s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed", tag);
             names_add(&g_guest_owned, LOCAL[i].name);
         }

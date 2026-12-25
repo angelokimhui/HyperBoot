@@ -14,12 +14,12 @@ if [ "$1" != "--inside" ]; then
     MODE=${1:-normal}
     [ -f $SRC ] || { echo "Put hb_bridge in Download first"; exit 1; }
     if [ "$MODE" = hal ]; then
-        grep -qa '(netd stub)' $SRC && grep -qa '(dnsresolver stub)' $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
+        grep -qa '(netd stub)' $SRC && grep -qa '(dnsresolver stub)' $SRC && grep -qa '(audio stub)' $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     fi
     mkdir -p $W && cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     echo "Testing $MODE (under a minute)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside "$MODE" > "$OUT" 2>&1
-    grep -E "^(RESULT|private|netd|dnsresolver)" "$OUT"
+    grep -E "^(RESULT|private|netd|dnsresolver|audio_policy|audio_flinger)" "$OUT"
     echo "Saved: $OUT"
     exit 0
 fi
@@ -66,6 +66,12 @@ if [ -n "$HAL" ]; then
     echo "dnsresolver: $(timeout 5 service check dnsresolver 2>&1 | tail -n 1)"
     echo "=== dnsresolver stub call (no error, zeros) ==="
     timeout 5 service call dnsresolver 1 2>&1 | head -n 2
+    echo "audio_policy: $(timeout 5 service check media.audio_policy 2>&1 | tail -n 1)"
+    echo "=== audio_policy stub call (no error, zeros) ==="
+    timeout 5 service call media.audio_policy 1 2>&1 | head -n 2
+    echo "audio_flinger: $(timeout 5 service check media.audio_flinger 2>&1 | tail -n 1)"
+    echo "=== audio_flinger stub call (no error, zeros) ==="
+    timeout 5 service call media.audio_flinger 1 2>&1 | head -n 2
 fi
 echo "=== dumpsys battery via bridge ==="
 timeout 10 dumpsys battery 2>&1 | head -n 6
