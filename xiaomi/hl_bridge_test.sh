@@ -11,14 +11,21 @@ SRC=/sdcard/Download/hb_bridge
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
 { [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 if [ "$1" != "--inside" ]; then
+    MODE=${1:-normal}
     [ -f $SRC ] || { echo "Put hb_bridge in Download first"; exit 1; }
+    if [ "$MODE" = hal ]; then
+        grep -qa '(netd stub)' $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
+    fi
     mkdir -p $W && cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
-    echo "Testing (under a minute)..."
-    "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
-    grep -E "^(RESULT|private)" "$OUT"
+    echo "Testing $MODE (under a minute)..."
+    "$BB" unshare -m --propagation private "$BB" sh "$0" --inside "$MODE" > "$OUT" 2>&1
+    grep -E "^(RESULT|private|netd)" "$OUT"
     echo "Saved: $OUT"
     exit 0
 fi
+MODE=$2
+HAL=
+[ "$MODE" = hal ] && HAL=-hal
 P=$W/binderfs
 BR= SM=
 cleanup() {
@@ -34,7 +41,7 @@ mkdir -p $P
 rm -f $W/bridge_ready
 mount -t binder binder $P || { echo "RESULT: binderfs failed"; exit 1; }
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/hb_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
+$W/hb_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v $HAL > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 for d in binder hwbinder vndbinder; do
@@ -52,6 +59,11 @@ for s in android.hardware.graphics.composer3.IComposer/default android.hardware.
     android.system.keystore2.IKeystoreService/default vold lock_settings; do
     echo "$s: $(timeout 5 service check $s 2>&1 | tail -n 1)"
 done
+if [ -n "$HAL" ]; then
+    echo "netd: $(timeout 5 service check netd 2>&1 | tail -n 1)"
+    echo "=== netd stub call (no error, zeros) ==="
+    timeout 5 service call netd 1 2>&1 | head -n 2
+fi
 echo "=== dumpsys battery via bridge ==="
 timeout 10 dumpsys battery 2>&1 | head -n 6
 echo "=== weaver stub call (must fail, not hang) ==="

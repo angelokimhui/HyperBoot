@@ -41,7 +41,7 @@ dry|daemons|go)
         echo "Need hb_bridge, zygote_exec and propd in Download and $W/system.img"
         exit 1
     }
-    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd '(netd stub)'; do
         grep -qa "$m" $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1

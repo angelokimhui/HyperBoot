@@ -1214,7 +1214,8 @@ int main(int argc, char **argv) {
         };
         for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
             int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);
-            LOG("guest stub %s: %s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed");
+            LOG("guest stub %s: %s%s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed",
+                !strcmp(LOCAL[i].name, "netd") ? " (netd stub)" : "");
             names_add(&g_guest_owned, LOCAL[i].name);
         }
     }

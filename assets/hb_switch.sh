@@ -28,7 +28,7 @@ require_files() {
     for f in hb_bridge zygote_exec propd; do
         [ -x "$HB_W/$f" ] || { echo "Missing executable $HB_W/$f"; return 1; }
     done
-    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd '(netd stub)'; do
         grep -qa "$m" "$HB_W/hb_bridge" || { echo "Old hb_bridge: install the newest build"; return 1; }
     done
     return 0
@@ -225,6 +225,7 @@ if [ "$MODE" = go ]; then echo $$ > "$HB_PID"; fi
 echo "script: HyperBoot switch ($MODE)"
 
 # 1. Mount the GSI read-only and expose its APEX modules.
+rm -rf "$HB_RUN"
 mkdir -p "$HB_R" "$HB_P" "$HB_RUN/payload" "$HB_RUN/capex"
 chcon u:object_r:ksu_file:s0 "$HB_W/system.img" 2>/dev/null || true
 mount -t ext4 -o ro,loop "$HB_W/system.img" "$HB_R" || die "rootfs mount failed"
