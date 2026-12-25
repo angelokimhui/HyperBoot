@@ -14,12 +14,12 @@ if [ "$1" != "--inside" ]; then
     MODE=${1:-normal}
     [ -f $SRC ] || { echo "Put hb_bridge in Download first"; exit 1; }
     if [ "$MODE" = hal ]; then
-        grep -qa '(netd stub)' $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
+        grep -qa '(netd stub)' $SRC && grep -qa '(dnsresolver stub)' $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     fi
     mkdir -p $W && cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     echo "Testing $MODE (under a minute)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside "$MODE" > "$OUT" 2>&1
-    grep -E "^(RESULT|private|netd)" "$OUT"
+    grep -E "^(RESULT|private|netd|dnsresolver)" "$OUT"
     echo "Saved: $OUT"
     exit 0
 fi
@@ -63,6 +63,9 @@ if [ -n "$HAL" ]; then
     echo "netd: $(timeout 5 service check netd 2>&1 | tail -n 1)"
     echo "=== netd stub call (no error, zeros) ==="
     timeout 5 service call netd 1 2>&1 | head -n 2
+    echo "dnsresolver: $(timeout 5 service check dnsresolver 2>&1 | tail -n 1)"
+    echo "=== dnsresolver stub call (no error, zeros) ==="
+    timeout 5 service call dnsresolver 1 2>&1 | head -n 2
 fi
 echo "=== dumpsys battery via bridge ==="
 timeout 10 dumpsys battery 2>&1 | head -n 6

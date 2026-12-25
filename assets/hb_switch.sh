@@ -28,7 +28,7 @@ require_files() {
     for f in hb_bridge zygote_exec propd; do
         [ -x "$HB_W/$f" ] || { echo "Missing executable $HB_W/$f"; return 1; }
     done
-    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd '(netd stub)'; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd '(netd stub)' '(dnsresolver stub)'; do
         grep -qa "$m" "$HB_W/hb_bridge" || { echo "Old hb_bridge: install the newest build"; return 1; }
     done
     return 0
@@ -425,6 +425,7 @@ BR=$!
 i=0
 while [ ! -f "$HB_RUN/bridge_ready" ] && kill -0 "$BR" 2>/dev/null && [ $i -lt 90 ]; do sleep 0.5; i=$((i+1)); done
 [ -f "$HB_RUN/bridge_ready" ] || die "bridge not ready"
+grep -q "guest stub dnsresolver: registered" "$HB_W/bridge.log" || die "bridge did not register the dnsresolver stub"
 record_pids
 
 "$HB_W/propd" "$HB_R" > "$HB_W/propd.log" 2>&1 &

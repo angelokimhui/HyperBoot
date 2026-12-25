@@ -1211,11 +1211,16 @@ int main(int argc, char **argv) {
             {"suspend_control_internal", "android.system.suspend.internal.ISuspendControlServiceInternal"},
             {"vold", "android.os.IVold"},
             {"netd", "android.net.INetd"},
+            // LineageOS 24 moved libnetd_resolv into the tethering APEX and
+            // netd registers the "dnsresolver" service as well. Real netd is
+            // stubbed, so the resolver service needs its own stub.
+            {"dnsresolver", "android.net.IDnsResolver"},
         };
         for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
             int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);
-            LOG("guest stub %s: %s%s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed",
-                !strcmp(LOCAL[i].name, "netd") ? " (netd stub)" : "");
+            const char *tag = !strcmp(LOCAL[i].name, "netd") ? " (netd stub)"
+                            : !strcmp(LOCAL[i].name, "dnsresolver") ? " (dnsresolver stub)" : "";
+            LOG("guest stub %s: %s%s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed", tag);
             names_add(&g_guest_owned, LOCAL[i].name);
         }
     }
