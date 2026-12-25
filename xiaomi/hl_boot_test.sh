@@ -39,7 +39,7 @@ dry|go)
         echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"
         exit 1
     }
-    for m in REFUSED android.hardware.biometrics. HAL-only IApexService; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
@@ -185,6 +185,9 @@ chown -R 1000:1000 $R/data/system $R/data/system_de $R/data/system_ce \
 chown -R 1023:1023 $R/data/media 2>/dev/null || true
 chown 1000:1000 $R/data/misc/surfaceflinger 2>/dev/null || true
 chmod 0700 $R/data/misc/surfaceflinger 2>/dev/null || true
+
+# Private /metadata for aconfig storage. HyperOS's /metadata is never used.
+mount -t tmpfs tmpfs $R/metadata || die "cannot mount private /metadata"
 
 mount --bind /proc $R/proc
 mount --bind /dev/null $R/proc/sysrq-trigger 2>/dev/null || die "could not hide /proc/sysrq-trigger"
@@ -348,6 +351,13 @@ done
     echo '/system/bin/mkdir -p /storage/emulated/0 /mnt/user/0/emulated'
     echo '/system/bin/mount --bind /data/media/0 /storage/emulated/0 2>/dev/null || /system/bin/toybox mount --bind /data/media/0 /storage/emulated/0 2>/dev/null || true'
     echo '/system/bin/mount --bind /data/media/0 /mnt/user/0/emulated 2>/dev/null || /system/bin/toybox mount --bind /data/media/0 /mnt/user/0/emulated 2>/dev/null || true'
+    # Daemons init would start. Feature-flag storage must exist before zygote.
+    echo '/system/bin/mkdir -p /metadata/aconfig/flags /metadata/aconfig/maps /metadata/aconfig/boot'
+    echo '/system/bin/chmod -R 775 /metadata/aconfig'
+    echo '/system/bin/timeout 30 /system/bin/aconfigd-system platform-init > /data/aconfigd.log 2>&1; echo "exit $?" >> /data/aconfigd.log'
+    echo '/system/bin/chown -R 1000:1000 /metadata/aconfig/flags /metadata/aconfig/maps /metadata/aconfig/boot'
+    echo '/system/bin/installd > /data/installd.log 2>&1 &'
+    echo '/system/bin/idmap2d > /data/idmap2d.log 2>&1 &'
     echo '/data/zygote_exec &'
     echo 'echo $! > /data/zygote.pid'
     echo 'wait'
@@ -357,7 +367,7 @@ rm -f $R/data/zygote.pid $W/zygote_logcat.txt $W/system_logcat.txt
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 i=0
-while [ $i -lt 60 ] && kill -0 $ZY 2>/dev/null; do
+while [ $i -lt 90 ] && kill -0 $ZY 2>/dev/null; do
     sleep 1; i=$((i + 1))
     for p in $(pidof system_server 2>/dev/null); do
         case " $host_ss " in *" $p "*) ;; *) SS=$p ;; esac
@@ -373,9 +383,9 @@ fi
 if [ -n "$SS" ]; then
     echo "guest system_server: forked (pid $SS)"
     if kill -0 $SS 2>/dev/null; then
-        sleep 35
+        sleep 60
         if kill -0 $SS 2>/dev/null; then
-            echo "guest system_server: running after 35s"
+            echo "guest system_server: running after 60s"
         else
             echo "guest system_server: exited"
         fi
@@ -390,13 +400,21 @@ fi
 kill -0 $SF 2>/dev/null && echo "guest surfaceflinger (end): running" || echo "guest surfaceflinger (end): EXITED"
 kill -0 $AN 2>/dev/null && echo "guest bootanimation (end): running" || echo "guest bootanimation (end): EXITED"
 
+# Collect the guest's display log before HyperOS's SurfaceFlinger comes back.
+timeout 10 logcat -d --pid=$SF -T "$since" 2>/dev/null | tail -n 60 > $W/sf_logcat.txt
+timeout 10 logcat -d --pid=$AN -T "$since" 2>/dev/null | tail -n 20 >> $W/sf_logcat.txt
+
 # 8. Back to HyperOS, then dump logs.
 restore
-echo "=== bridge ==="; grep -E "HAL-only|apex|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 15
+echo "=== bridge ==="; grep -E "HAL-only|apex|guest stub|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 15
 echo "=== properties ==="; tail -n 15 $W/propd.log
 echo "=== zygote stderr ==="; tail -n 20 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
 echo "=== zygote tail ==="; tail -n 60 $W/zygote_logcat.txt 2>/dev/null
+echo "=== aconfigd / installd / idmap2d ==="
+for f in aconfigd installd idmap2d; do echo "-- $f"; tail -n 8 $R/data/$f.log 2>/dev/null; done
+echo "=== still waiting on ==="
+grep -oE "Waited one second for [^ ]+|Waiting for service '[^']+'|[A-Za-z_]+ not found; trying again" $W/system_logcat.txt 2>/dev/null | sort | uniq -c
 echo "=== system_server logcat ==="; tail -n 200 $W/system_logcat.txt 2>/dev/null
 echo "=== surfaceflinger logcat ==="
-timeout 10 logcat -d -T "$since" 2>/dev/null | grep -E "SurfaceFlinger|BootAnimation|composer|RenderEngine|gralloc" | tail -n 80
+cat $W/sf_logcat.txt 2>/dev/null
 [ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }

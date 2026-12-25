@@ -532,6 +532,17 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
     } else if (!strcmp(nd->stub, APEX_IFACE)) {
         apex_reply(&p, tr->code);
         send_reply(ctx, &p, 0, 0);
+    } else if (!strncmp(nd->stub, "android.system.suspend.", 23)) {
+        // "no error, true": callbacks accepted, autosuspend "enabled". Nothing
+        // here can put the real kernel to sleep.
+        pb_i32(&p, 0);
+        pb_i32(&p, 1);
+        send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, "android.os.IVold")) {
+        // "no error, nothing": the real vold works on block devices.
+        pb_i32(&p, 0);
+        pb_i32(&p, 0);
+        send_reply(ctx, &p, 0, 0);
     } else if (nd->answers) {
         pb_i32(&p, nd->answer);
         send_reply(ctx, &p, 0, 0);
@@ -1081,7 +1092,8 @@ static void sync_once(int initial) {
     }
     // guest -> host (Lineage's framework services, needed by host daemons
     // such as audioserver, cameraserver and imsd)
-    for (size_t i = 0; i < gn.n; i++) {
+    // Not in -hal mode: HyperOS's registry is left alone.
+    for (size_t i = 0; !g_hal_only && i < gn.n; i++) {
         const char *n = gn.v[i];
         uint32_t tmp;
         if (denied(n) || mirror_get(&g_to_guest, n, &tmp) || names_has(&g_to_host, n) || names_has(&g_failed, n)) continue;
@@ -1191,6 +1203,18 @@ int main(int argc, char **argv) {
         int ex = sm_add(GUEST, "apexservice", make_stub(APEX_IFACE), 0x0c);
         LOG("guest stub apexservice: %s", ex == 0 ? "registered" : "registration failed");
         names_add(&g_guest_owned, "apexservice");
+    }
+    if (g_hal_only) {
+        static const struct { const char *name; const char *iface; } LOCAL[] = {
+            {"suspend_control", "android.system.suspend.ISuspendControlService"},
+            {"suspend_control_internal", "android.system.suspend.internal.ISuspendControlServiceInternal"},
+            {"vold", "android.os.IVold"},
+        };
+        for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
+            int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);
+            LOG("guest stub %s: %s", LOCAL[i].name, ex == 0 ? "registered" : "registration failed");
+            names_add(&g_guest_owned, LOCAL[i].name);
+        }
     }
     sync_once(1);
     FILE *f = fopen(argv[3], "w");
