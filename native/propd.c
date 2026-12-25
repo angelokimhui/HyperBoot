@@ -13,9 +13,14 @@
 //
 // Build (NDK, static): see native/build_native.sh.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,6 +199,49 @@ static void socket_context(const char *context) {
     if (fd >= 0) close(fd);
 }
 
+// system_server waits seconds for lmkd on every process start when nothing
+// answers, so app startup times out. The real lmkd would kill HyperOS
+// processes; this stand-in accepts the connection and never kills anything.
+#define LMKD_SOCK "/dev/socket/lmkd"
+#define LMK_GETKILLCNT 4
+#define LMK_UPDATE_PROPS 7
+#define LMK_BOOT_COMPLETED 10
+
+static int lmkd_listen(void) {
+    struct sockaddr_un addr;
+    socket_context("u:r:lmkd:s0");
+    int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    socket_context(NULL);
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, LMKD_SOCK, sizeof(addr.sun_path) - 1);
+    unlink(LMKD_SOCK);
+    if (s < 0 || bind(s, (struct sockaddr *)&addr, sizeof(addr)) ||
+        chown(LMKD_SOCK, 1000, 1000) || chmod(LMKD_SOCK, 0660) || listen(s, 4)) {
+        perror("propd: lmkd socket");
+        if (s >= 0) close(s);
+        return -1;
+    }
+    label(LMKD_SOCK, "u:object_r:lmkd_socket:s0");
+    fprintf(stderr, "propd: lmkd stand-in listening\n");
+    return s;
+}
+
+// Packets are big-endian int32s; only these commands expect an answer.
+static int lmkd_serve(int c) {
+    int32_t in[64], out[2];
+    ssize_t n = recv(c, in, sizeof(in), MSG_DONTWAIT | MSG_TRUNC);
+    if (n <= 0) return -1;
+    if (n < 4) return 0;
+    uint32_t cmd = ntohl(in[0]);
+    if (cmd != LMK_GETKILLCNT && cmd != LMK_UPDATE_PROPS && cmd != LMK_BOOT_COMPLETED)
+        return 0;
+    out[0] = in[0];
+    out[1] = 0;
+    send(c, out, sizeof(out), MSG_DONTWAIT | MSG_NOSIGNAL);
+    return 0;
+}
+
 static int dir_empty(const char *path) {
     DIR *d = opendir(path);
     struct dirent *e;
@@ -261,6 +309,7 @@ int main(int argc, char **argv) {
     struct sockaddr_un addr;
     label("/dev/socket", "u:object_r:socket_device:s0");
     chmod("/dev/socket", 0755);
+    int lmkd = lmkd_listen();
     socket_context("u:r:init:s0");
     int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     socket_context(NULL);
@@ -273,10 +322,29 @@ int main(int argc, char **argv) {
         return 1;
     }
     label(SOCK, "u:object_r:property_socket:s0");
+    // 0: property service, 1: lmkd listener, the rest: lmkd clients.
+    struct pollfd fds[6];
+    int nfds = 2;
+    fds[0] = (struct pollfd){s, POLLIN, 0};
+    fds[1] = (struct pollfd){lmkd, POLLIN, 0};  // poll skips a negative fd
     for (;;) {
-        int c = accept(s, NULL, NULL);
-        if (c < 0) continue;
-        serve(c);
-        close(c);
+        if (poll(fds, nfds, -1) < 0) continue;
+        for (int i = nfds - 1; i >= 2; i--) {
+            if (fds[i].revents && lmkd_serve(fds[i].fd)) {
+                close(fds[i].fd);
+                fds[i] = fds[--nfds];
+            }
+        }
+        if (fds[1].revents & POLLIN) {
+            int c = accept4(lmkd, NULL, NULL, SOCK_CLOEXEC);
+            if (c >= 0 && nfds < 6) fds[nfds++] = (struct pollfd){c, POLLIN, 0};
+            else if (c >= 0) close(c);
+        }
+        if (fds[0].revents & POLLIN) {
+            int c = accept(s, NULL, NULL);
+            if (c < 0) continue;
+            serve(c);
+            close(c);
+        }
     }
 }

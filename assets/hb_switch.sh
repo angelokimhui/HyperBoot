@@ -313,6 +313,11 @@ chown 1000:2000 "$HB_R/data/misc/adb" 2>/dev/null || true
 chmod 2750 "$HB_R/data/misc/adb" 2>/dev/null || true
 "$BB" chcon -R u:object_r:adb_keys_file:s0 "$HB_R/data/misc/adb" 2>/dev/null || true
 touch "$HB_R/data/misc/gatekeeper/.coldboot" 2>/dev/null || true
+# WebView writes its shared relocation file here (shared_relro user).
+mkdir -p "$HB_R/data/misc/shared_relro" 2>/dev/null || true
+chown 1037:1037 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
+chmod 0771 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
+"$BB" chcon -R u:object_r:shared_relro_file:s0 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
 
 # Refresh guest APEX metadata and the zygote helper on every boot.
 rm -rf "$HB_R/data/apex/decompressed" "$HB_R/data/apex/active"
@@ -455,6 +460,7 @@ i=0
 while [ ! -S "$HB_R/dev/socket/property_service" ] && kill -0 "$PD" 2>/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
 [ -S "$HB_R/dev/socket/property_service" ] || { cat "$HB_W/propd.log"; die "property service not ready"; }
 grep "properties (" "$HB_W/propd.log"
+grep "lmkd" "$HB_W/propd.log" || echo "warning: old propd (no lmkd stand-in); app startup will time out"
 
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage
 export ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n
@@ -521,6 +527,8 @@ done
     echo "/system/bin/mount -t tmpfs tmpfs /mnt 2>/dev/null || /system/bin/toybox mount -t tmpfs tmpfs /mnt 2>/dev/null"
     echo '/system/bin/mount --make-shared /mnt 2>/dev/null || /system/bin/toybox mount --make-shared /mnt 2>/dev/null || true'
     echo '/system/bin/mkdir -p /mnt/user/0 /mnt/installer /mnt/androidwritable'
+    # The WebView zygote aborts if /mnt/expand is missing.
+    echo '/system/bin/mkdir -p /mnt/expand && /system/bin/chmod 0771 /mnt/expand && /system/bin/chown 1000:1000 /mnt/expand'
     echo 'for v in installer androidwritable; do'
     echo '    /system/bin/mount --rbind /mnt/user /mnt/$v 2>/dev/null || /system/bin/toybox mount --rbind /mnt/user /mnt/$v 2>/dev/null || true'
     echo '    /system/bin/mount --make-rslave /mnt/$v 2>/dev/null || /system/bin/toybox mount --make-rslave /mnt/$v 2>/dev/null || true'
