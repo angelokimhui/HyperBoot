@@ -538,8 +538,9 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         pb_i32(&p, 0);
         pb_i32(&p, 1);
         send_reply(ctx, &p, 0, 0);
-    } else if (!strcmp(nd->stub, "android.os.IVold")) {
-        // "no error, nothing": the real vold works on block devices.
+    } else if (!strcmp(nd->stub, "android.os.IVold") || !strcmp(nd->stub, "android.net.INetd")) {
+        // "no error, nothing": the real vold works on block devices, the real
+        // netd on the phone's live network rules.
         pb_i32(&p, 0);
         pb_i32(&p, 0);
         send_reply(ctx, &p, 0, 0);
@@ -1209,6 +1210,7 @@ int main(int argc, char **argv) {
             {"suspend_control", "android.system.suspend.ISuspendControlService"},
             {"suspend_control_internal", "android.system.suspend.internal.ISuspendControlServiceInternal"},
             {"vold", "android.os.IVold"},
+            {"netd", "android.net.INetd"},
         };
         for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
             int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);

@@ -41,7 +41,7 @@ dry|daemons|go)
         echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"
         exit 1
     }
-    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold; do
+    for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd; do
         grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
     done
     cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
@@ -53,7 +53,7 @@ dry|daemons|go)
         echo "Target: Xiaomi 15 ($device), HyperOS $hyper. $1 run (no UI stop)..."
         "$BB" unshare -m --propagation private "$BB" sh $W/boot_test.sh --inside "$1" > $LOG 2>&1
         cp $LOG $OUT
-        grep -E "^(RESULT|FAIL|propd|guest|composer|derive_classpath|installd)" $OUT
+        grep -E "^(RESULT|FAIL|propd|guest|composer|derive_classpath|installd|servicemanager)" $OUT
         echo "Saved: $OUT"
     else
         echo "Target: Xiaomi 15 ($device), HyperOS $hyper. Starting handover test."
@@ -263,8 +263,18 @@ touch $R/dev/socket/logdw && mount --bind /dev/socket/logdw $R/dev/socket/logdw
 if [ "$(stat -c %d:%i $R/dev/binderfs/binder 2>/dev/null)" != "$(stat -c %d:%i $P/binder 2>/dev/null)" ]; then
     die "guest /dev/binderfs/binder does not match private binderfs"
 fi
-/system/bin/servicemanager > $W/sm.log 2>&1 &
+# In its real domain, so the policy lets system_server list services (the
+# Watchdog crashes otherwise).
+runcon u:r:servicemanager:s0 /system/bin/servicemanager > $W/sm.log 2>&1 &
 SM=$!
+sleep 1
+if ! kill -0 $SM 2>/dev/null; then
+    echo "servicemanager: runcon failed: $(tail -n 2 $W/sm.log)"
+    /system/bin/servicemanager > $W/sm.log 2>&1 &
+    SM=$!
+    sleep 1
+fi
+echo "servicemanager context: $(tr -d '\0' < /proc/$SM/attr/current)"
 $W/ol_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
 BR=$!
 i=0
@@ -435,6 +445,7 @@ timeout 10 logcat -d --pid=$SF -T "$since" 2>/dev/null | tail -n 60 > $W/sf_logc
 timeout 10 logcat -d --pid=$AN -T "$since" 2>/dev/null | tail -n 20 >> $W/sf_logcat.txt
 
 # 8. Back to HyperOS, then dump logs.
+SSPID=$SS  # restore clears SS
 restore
 echo "=== bridge ==="; grep -E "HAL-only|apex|guest stub|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 15
 echo "=== properties ==="; tail -n 15 $W/propd.log
@@ -446,9 +457,9 @@ grep -oE "Waited one second for [^ ]+|Waiting for service '[^']+'|[A-Za-z_]+ not
 echo "=== boot stages reached ==="
 grep -E "SystemServerTiming: Start|Starting phase" $W/system_logcat.txt 2>/dev/null | tail -n 20
 echo "=== system_server main thread, last lines ==="
-awk -v p="$SS" '$3==p && $4==p' $W/system_logcat.txt 2>/dev/null | tail -n 30 | cut -c1-400
+awk -v p="$SSPID" '$3==p && $4==p' $W/system_logcat.txt 2>/dev/null | tail -n 30 | cut -c1-400
 echo "=== system_server logcat (repeats removed) ==="
 grep -vE "lowmemorykiller|lmkd|Connection failed: java.io.IOException|Camera|storaged not found|Waited one second" $W/system_logcat.txt 2>/dev/null | tail -n 80 | cut -c1-400
 echo "=== surfaceflinger logcat ==="
 grep -v AdrenoVK $W/sf_logcat.txt 2>/dev/null | tail -n 12
-[ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }
+[ -n "$SSPID" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SSPID " | tail -n 20; }
