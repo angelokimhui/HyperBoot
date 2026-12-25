@@ -90,15 +90,16 @@ for f in $R/system/apex/* $R/system/system_ext/apex/*; do
     n=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" dd bs=1 skip=2 count=${len:-0} 2>/dev/null)
     [ -n "$n" ] || { echo "FAIL: no module name in ${f##*/}"; continue; }
     img=$W/payload/$n.img
+    pre=${f#$R}
     case "$f" in
         *.capex) "$BB" unzip -p "$f" original_apex > $W/capex/$n.apex && "$BB" unzip -p $W/capex/$n.apex apex_payload.img > $img
             path=/data/apex/decompressed/$n.apex ;;
         *) "$BB" unzip -p "$f" apex_payload.img > $img
-            path=${f#$R} ;;
+            path=$pre ;;
     esac
     # versionCode is the manifest's second protobuf field (a varint).
     ver=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -v -tu1 | tr -s ' \n' '\n' | "$BB" awk 'NF{b[++c]=$1} END{i=3+b[2]; v=0; m=1; if(b[i]==16){do{i++; v+=(b[i]%128)*m; m*=128}while(b[i]>=128)} printf "%.0f", v}')
-    echo "$n|$path|${ver:-0}" >> $W/apex.list
+    echo "$n|$path|${ver:-0}|$pre" >> $W/apex.list
     chcon u:object_r:ksu_file:s0 $img
     mkdir -p $R/apex/$n
     mount -o ro,loop $img $R/apex/$n || echo "FAIL: apex $n"
@@ -121,9 +122,10 @@ chmod 644 $R/data/apex/decompressed/*.apex 2>/dev/null
 {
     echo '<?xml version="1.0" encoding="utf-8"?>'
     echo '<apex-info-list>'
-    while IFS='|' read -r n path ver; do
-        part=SYSTEM; case "$path" in /system/system_ext/*) part=SYSTEM_EXT ;; esac
-        echo "  <apex-info moduleName=\"$n\" modulePath=\"$path\" preinstalledModulePath=\"$path\" versionCode=\"$ver\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$part\" />"
+    while IFS='|' read -r n path ver pre; do
+        [ -n "$pre" ] || pre=$path
+        part=SYSTEM; case "$pre" in /system/system_ext/*) part=SYSTEM_EXT ;; esac
+        echo "  <apex-info moduleName=\"$n\" modulePath=\"$path\" preinstalledModulePath=\"$pre\" versionCode=\"$ver\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$part\" />"
     done < $W/apex.list
     echo '</apex-info-list>'
 } > $R/apex/apex-info-list.xml

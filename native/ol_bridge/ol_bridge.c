@@ -472,19 +472,24 @@ static int translate(int src, const struct binder_transaction_data *tr, pbuf_t *
 }
 
 // The guest's own apexservice: a fixed list of the GSI's APEXes, read from
-// "-apex=<file>" lines of name|path|versionCode. The host's apexd describes
-// HyperOS's modules and must not be used.
+// "-apex=<file>" lines of name|path|versionCode[|preinstalledPath]. The host's
+// apexd describes HyperOS's modules and must not be used.
 #define APEX_IFACE "android.apex.IApexService"
-static struct apex { char name[128], path[256]; long long version; } g_apex[160];
+static struct apex { char name[128], path[256], preinstalled[256]; long long version; } g_apex[160];
 static int g_napex;
 
 static void load_apex_list(const char *file) {
     FILE *f = fopen(file, "r");
-    char line[512];
-    while (f && g_napex < 160 && fgets(line, sizeof line, f))
-        if (sscanf(line, "%127[^|]|%255[^|]|%lld", g_apex[g_napex].name, g_apex[g_napex].path,
-                   &g_apex[g_napex].version) == 3)
+    char line[768];
+    while (f && g_napex < 160 && fgets(line, sizeof line, f)) {
+        struct apex *a = &g_apex[g_napex];
+        int n = sscanf(line, "%127[^|]|%255[^|]|%lld|%255[^\r\n]", a->name, a->path, &a->version, a->preinstalled);
+        if (n >= 3) {
+            if (n < 4 || !a->preinstalled[0])
+                strncpy(a->preinstalled, a->path, sizeof a->preinstalled - 1);
             g_napex++;
+        }
+    }
     if (f) fclose(f);
     LOG("%s: %d APEXes listed", APEX_IFACE, g_napex);
 }
@@ -505,7 +510,7 @@ static void apex_reply(pbuf_t *p, uint32_t code) {
         pb_i32(p, 0);  // parcelable size, filled in below
         pb_str16(p, g_apex[i].name);
         pb_str16(p, g_apex[i].path);
-        pb_str16(p, g_apex[i].path);
+        pb_str16(p, g_apex[i].preinstalled);
         pb_i32(p, (int32_t)(g_apex[i].version & 0xffffffff));
         pb_i32(p, (int32_t)(g_apex[i].version >> 32));
         pb_str16(p, "");
