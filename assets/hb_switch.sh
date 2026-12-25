@@ -175,7 +175,7 @@ dry|go|return|status)
     ;;
 esac
 
-BR= SM= SF= AN= ZY= SS= KS= GK= CS= PD= HOLD= STOPPED= KW_PIDS=
+BR= SM= SF= AN= ZY= SS= KS= GK= CS= PD= HOLD= STOPPED= KW_PIDS= ZW=
 killtree() { hb_kill_tree "$1"; }
 record_pids() {
     : > "$HB_PIDS"
@@ -187,6 +187,8 @@ record_pids() {
 restore() {
     for p in $KW_PIDS; do killtree "$p"; done
     KW_PIDS=
+    [ -n "$ZW" ] && kill "$ZW" 2>/dev/null
+    ZW=
     [ -n "$ZY" ] && killtree "$ZY"
     [ -n "$SS" ] && kill -9 "$SS" 2>/dev/null
     for p in $AN $SF $CS $GK $KS $PD $SM $BR; do
@@ -277,6 +279,7 @@ mkdir -p "$HB_R/data/apex/decompressed" "$HB_R/data/apex/active" \
     "$HB_R/data/misc/keystore" "$HB_R/data/misc/gatekeeper" "$HB_R/data/misc/credstore" \
     "$HB_R/data/misc/bluedroid" "$HB_R/data/misc/bluetooth" \
     "$HB_R/data/misc/surfaceflinger" "$HB_R/data/misc/installd" "$HB_R/data/misc/profman" \
+    "$HB_R/data/misc/adb" \
     "$HB_R/data/media/obb" "$HB_R/data/app-private" "$HB_R/data/app-ephemeral" "$HB_R/data/app-asec" \
     "$HB_R/data/app-staging" "$HB_R/data/app-lib" \
     "$HB_R/data/misc_ce/0/storaged" "$HB_R/data/misc_de/0/storaged" "$HB_R/data/misc/storaged" \
@@ -299,6 +302,10 @@ else
 fi
 chown 1000:1000 "$HB_R/data/misc/surfaceflinger" 2>/dev/null || true
 chmod 0700 "$HB_R/data/misc/surfaceflinger" 2>/dev/null || true
+mkdir -p "$HB_R/data/misc/adb" 2>/dev/null || true
+chown 1000:2000 "$HB_R/data/misc/adb" 2>/dev/null || true
+chmod 2750 "$HB_R/data/misc/adb" 2>/dev/null || true
+"$BB" chcon -R u:object_r:adb_keys_file:s0 "$HB_R/data/misc/adb" 2>/dev/null || true
 touch "$HB_R/data/misc/gatekeeper/.coldboot" 2>/dev/null || true
 
 # Refresh guest APEX metadata and the zygote helper on every boot.
@@ -532,6 +539,25 @@ done
 } > "$HB_R/data/zygote_launch.sh"
 chmod 755 "$HB_R/data/zygote_launch.sh"
 rm -f "$HB_R/data/zygote.pid" "$HB_W/zygote_logcat.txt" "$HB_W/system_logcat.txt"
+# Guest init never runs, so sockets made by zygote_exec would otherwise keep
+# the fresh tmpfs label (socket_device) and system_server could not connect.
+(
+    i=0; zy=0; usap=0
+    while [ $i -lt 1200 ]; do
+        if [ "$zy" = 0 ] && [ -S "$HB_R/dev/socket/zygote" ]; then
+            chcon u:object_r:zygote_socket:s0 "$HB_R/dev/socket/zygote" 2>/dev/null && zy=1
+        fi
+        if [ "$usap" = 0 ] && [ -S "$HB_R/dev/socket/usap_pool_primary" ]; then
+            chcon u:object_r:zygote_socket:s0 "$HB_R/dev/socket/usap_pool_primary" 2>/dev/null && usap=1
+        fi
+        if [ "$zy" = 1 ] && [ "$usap" = 1 ]; then
+            echo "$(date +%T) guest zygote sockets labeled zygote_socket"
+            break
+        fi
+        sleep 0.05; i=$((i+1))
+    done
+) &
+ZW=$!
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$HB_R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > "$HB_W/zygote.log" 2>&1 &
 ZY=$!
 record_pids

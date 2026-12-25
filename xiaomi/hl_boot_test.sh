@@ -172,6 +172,7 @@ mkdir -p $R/data/dalvik-cache/arm64 $R/data/system/users/0 \
     $R/data/misc/keystore $R/data/misc/gatekeeper $R/data/misc/credstore \
     $R/data/misc/bluedroid $R/data/misc/bluetooth \
     $R/data/misc/surfaceflinger $R/data/misc/installd $R/data/misc/profman \
+    $R/data/misc/adb \
     $R/data/media/obb $R/data/app-private $R/data/app-ephemeral $R/data/app-asec \
     $R/data/app-staging $R/data/app-lib \
     $R/data/misc_ce/0/storaged $R/data/misc_de/0/storaged $R/data/misc/storaged \
@@ -190,6 +191,10 @@ chown -R 1000:1000 $R/data/system $R/data/system_de $R/data/system_ce \
 chown -R 1023:1023 $R/data/media 2>/dev/null || true
 chown 1000:1000 $R/data/misc/surfaceflinger 2>/dev/null || true
 chmod 0700 $R/data/misc/surfaceflinger 2>/dev/null || true
+mkdir -p $R/data/misc/adb
+chown 1000:2000 $R/data/misc/adb
+chmod 2750 $R/data/misc/adb
+"$BB" chcon -R u:object_r:adb_keys_file:s0 $R/data/misc/adb 2>/dev/null || true
 
 # Private /metadata for aconfig storage. HyperOS's /metadata is never used.
 mount -t tmpfs tmpfs $R/metadata || die "cannot mount private /metadata"
@@ -387,6 +392,25 @@ done
 } > "$R/data/zygote_launch.sh"
 chmod 755 "$R/data/zygote_launch.sh"
 rm -f $R/data/zygote.pid $W/zygote_logcat.txt $W/system_logcat.txt
+# Guest init never runs, so label zygote's sockets as it creates them.
+if [ "$MODE" = go ]; then
+    (
+        i=0; zy=0; usap=0
+        while [ $i -lt 1200 ]; do
+            if [ "$zy" = 0 ] && [ -S "$R/dev/socket/zygote" ]; then
+                chcon u:object_r:zygote_socket:s0 "$R/dev/socket/zygote" 2>/dev/null && zy=1
+            fi
+            if [ "$usap" = 0 ] && [ -S "$R/dev/socket/usap_pool_primary" ]; then
+                chcon u:object_r:zygote_socket:s0 "$R/dev/socket/usap_pool_primary" 2>/dev/null && usap=1
+            fi
+            if [ "$zy" = 1 ] && [ "$usap" = 1 ]; then
+                echo "$(date +%T) guest zygote sockets labeled zygote_socket"
+                break
+            fi
+            sleep 0.05; i=$((i + 1))
+        done
+    ) &
+fi
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 daemon_logs() {
