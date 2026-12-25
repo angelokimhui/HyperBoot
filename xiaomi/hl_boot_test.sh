@@ -184,9 +184,6 @@ chown -R 1023:1023 $R/data/media 2>/dev/null || true
 chown 1000:1000 $R/data/misc/surfaceflinger 2>/dev/null || true
 chmod 0700 $R/data/misc/surfaceflinger 2>/dev/null || true
 
-mount --rbind /dev $R/dev
-mount -t tmpfs tmpfs $R/dev/socket
-touch $R/dev/socket/logdw && mount --bind /dev/socket/logdw $R/dev/socket/logdw
 mount --bind /proc $R/proc
 mount --bind /dev/null $R/proc/sysrq-trigger 2>/dev/null || die "could not hide /proc/sysrq-trigger"
 mount --bind /sys $R/sys
@@ -241,11 +238,19 @@ done
 echo "$(date +%T) HyperOS UI stopped"
 
 # 3. Private binder registry + HAL-only bridge + apexservice.
+# Bind /dev into $R AFTER replacing /dev/binderfs/*, because this namespace is
+# private and earlier rbinds would keep HyperOS's real binder nodes inside $R.
 rm -f $W/bridge_ready
 mount -t binder binder $P || die "binderfs failed"
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
 touch $W/host_binder && mount --bind /dev/binderfs/binder $W/host_binder || die "cannot keep host binder"
 for d in binder hwbinder vndbinder; do mount --bind $P/$d /dev/binderfs/$d || die "bind $d failed"; done
+mount --rbind /dev $R/dev
+mount -t tmpfs tmpfs $R/dev/socket
+touch $R/dev/socket/logdw && mount --bind /dev/socket/logdw $R/dev/socket/logdw
+if [ "$(stat -c %d:%i $R/dev/binderfs/binder 2>/dev/null)" != "$(stat -c %d:%i $P/binder 2>/dev/null)" ]; then
+    die "guest /dev/binderfs/binder does not match private binderfs"
+fi
 /system/bin/servicemanager > $W/sm.log 2>&1 &
 SM=$!
 $W/ol_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
