@@ -538,9 +538,11 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         pb_i32(&p, 0);
         pb_i32(&p, 1);
         send_reply(ctx, &p, 0, 0);
-    } else if (!strcmp(nd->stub, "android.os.IVold") || !strcmp(nd->stub, "android.net.INetd")) {
+    } else if (!strcmp(nd->stub, "android.os.IVold") || !strcmp(nd->stub, "android.net.INetd") ||
+               !strcmp(nd->stub, "android.net.IDnsResolver")) {
         // "no error, nothing": the real vold works on block devices, the real
-        // netd on the phone's live network rules.
+        // netd on the phone's live network rules, and netd normally registers
+        // dnsresolver in the same process.
         pb_i32(&p, 0);
         pb_i32(&p, 0);
         send_reply(ctx, &p, 0, 0);
