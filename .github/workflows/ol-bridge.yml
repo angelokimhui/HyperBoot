@@ -1,7 +1,7 @@
 name: Build ol_bridge
 on:
   push:
-    branches: [xiaomi-15]
+    branches: [main]
     paths: ['native/**', '.github/workflows/ol-bridge.yml']
   workflow_dispatch:
 jobs:
