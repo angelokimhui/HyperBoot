@@ -72,6 +72,10 @@ if [ -n "$HAL" ]; then
     echo "audio_flinger: $(timeout 5 service check media.audio_flinger 2>&1 | tail -n 1)"
     echo "=== audio_flinger stub call (no error, zeros) ==="
     timeout 5 service call media.audio_flinger 1 2>&1 | head -n 2
+    echo "=== suspend_control_internal enable (true) ==="
+    timeout 5 service call suspend_control_internal 1 2>&1 | head -n 2
+    echo "=== suspend_control_internal getWakeLockStats (empty) ==="
+    timeout 5 service call suspend_control_internal 3 2>&1 | head -2
 fi
 echo "=== dumpsys battery via bridge ==="
 timeout 10 dumpsys battery 2>&1 | head -n 6

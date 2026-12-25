@@ -532,6 +532,21 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
     } else if (!strcmp(nd->stub, APEX_IFACE)) {
         apex_reply(&p, tr->code);
         send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, "android.system.suspend.internal.ISuspendControlServiceInternal")) {
+        // enableAutosuspend and forceSuspend are booleans: "no error, true".
+        // getWakeLockStats/getWakeLockStatsFiltered/getWakeupStats are arrays:
+        // a 1 in the length slot produced a one-element array with a null entry
+        // and NPE'd batterystats-handler in system_server. Reply with empty
+        // arrays there, and a generously sized zero parcel for the structs.
+        pb_i32(&p, 0);
+        if (tr->code == 3 || tr->code == 4 || tr->code == 5) {
+            pb_i32(&p, 0);
+        } else if (tr->code == 1 || tr->code == 2) {
+            pb_i32(&p, 1);
+        } else {
+            for (int i = 0; i < 1024; i++) pb_i32(&p, 0);
+        }
+        send_reply(ctx, &p, 0, 0);
     } else if (!strncmp(nd->stub, "android.system.suspend.", 23)) {
         // "no error, true": callbacks accepted, autosuspend "enabled". Nothing
         // here can put the real kernel to sleep.
