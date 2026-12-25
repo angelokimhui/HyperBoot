@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Combined screen handover + guest system_server test for Xiaomi 15 (dada).
 # Stops HyperOS's UI, restarts the vendor display composer via stop/start
-# (OneOS style, avoiding onrestart reviving host SurfaceFlinger), starts guest
+# (private-namespace style, avoiding onrestart reviving host SurfaceFlinger), starts guest
 # SurfaceFlinger, then starts guest zygote to fork system_server past
 # DisplayManagerService. Restarts HyperOS afterwards (deadman reboot after 4m).
 #   su -c sh /sdcard/Download/hl_boot_test.sh dry   (changes nothing)
@@ -12,7 +12,7 @@ BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
 R=$W/rootfs
 P=$W/binderfs
-SRC=/sdcard/Download/ol_bridge
+SRC=/sdcard/Download/hb_bridge
 ZSRC=/sdcard/Download/zygote_exec
 PSRC=/sdcard/Download/propd
 LOG=$W/boot_test.log
@@ -38,13 +38,13 @@ dry|daemons|go)
     check_target
     # Run from /data: /sdcard disappears when the HyperOS framework stops.
     [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || {
-        echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"
+        echo "Need hb_bridge, zygote_exec and propd in Download and $W/system.img"
         exit 1
     }
     for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd; do
-        grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
+        grep -qa "$m" $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     done
-    cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
+    cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     cp $ZSRC $W/zygote_exec && chmod 755 $W/zygote_exec || exit 1
     cp $PSRC $W/propd && chmod 755 $W/propd || exit 1
     cp "$0" $W/boot_test.sh && chmod 755 $W/boot_test.sh || exit 1
@@ -121,7 +121,7 @@ finish() {
 trap finish EXIT
 trap 'exit 1' INT TERM
 die() { echo "RESULT: $1"; exit 1; }
-echo "script: xiaomi/hl_boot_test.sh ($MODE: composer stop/start + guest SF + zygote + system_server + OneOS mounts)"
+echo "script: xiaomi/hl_boot_test.sh ($MODE: composer stop/start + guest SF + zygote + system_server + private namespace mounts)"
 
 # 1. Prepare rootfs and APEX list while HyperOS is still running.
 mkdir -p $R $P $W/payload
@@ -275,7 +275,7 @@ if ! kill -0 $SM 2>/dev/null; then
     sleep 1
 fi
 echo "servicemanager context: $(tr -d '\0' < /proc/$SM/attr/current)"
-$W/ol_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
+$W/hb_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
 BR=$!
 i=0
 while [ ! -f $W/bridge_ready ] && kill -0 $BR 2>/dev/null && [ $i -lt 90 ]; do sleep 0.5; i=$((i + 1)); done
@@ -339,7 +339,7 @@ fi
 AN=$!
 fi
 
-# 7. Guest zygote + system_server inside pivoted namespace with OneOS mounts.
+# 7. Guest zygote + system_server inside pivoted namespace with private namespace mounts.
 PUT=
 for d in mnt postinstall; do
     [ -d "$R/$d" ] && { PUT=$d; break; }

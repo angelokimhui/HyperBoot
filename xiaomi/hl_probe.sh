@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Read-only HyperLineage/OneLineage feasibility probe. Changes nothing.
+# Read-only HyperBoot feasibility probe. Changes nothing.
 # Run: su -c sh /sdcard/Download/hl_probe.sh
 OUT=/sdcard/Download/hl_probe.txt
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }

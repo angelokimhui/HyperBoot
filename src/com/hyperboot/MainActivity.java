@@ -1,4 +1,4 @@
-package com.wewaffles.onelineage;
+package com.hyperboot;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
         GAPPS
     }
 
+    private TextView tvTargetStatus;
     private TextView tvRootStatus;
     private TextView tvOsStatus;
     private TextView tvImageStatus;
@@ -63,9 +64,8 @@ public class MainActivity extends Activity {
     private Button btnDownloadLineage;
     private Button btnDeleteLineage;
     private Button btnBootLineage;
-    private Button btnReturnOneUI;
-    private Button btnBackupLauncher;
-    private Button btnRestoreLauncher;
+    private Button btnReturnHyperOS;
+    private Button btnInstallLocal;
     private Button btnMenu;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -88,7 +88,7 @@ public class MainActivity extends Activity {
 
     private static android.content.Context applySavedLocale(android.content.Context context) {
         if (Build.VERSION.SDK_INT >= 33) return context;
-        String languageTag = context.getSharedPreferences("onelineage", MODE_PRIVATE)
+        String languageTag = context.getSharedPreferences("hyperboot", MODE_PRIVATE)
                 .getString("app_language", "");
         if (languageTag.isEmpty()) return context;
         Locale locale = Locale.forLanguageTag(languageTag);
@@ -98,19 +98,28 @@ public class MainActivity extends Activity {
         return context.createConfigurationContext(configuration);
     }
 
-    private static final String STAGE_DIR = "/data/local/tmp/lineage_stage";
-    private static final String SYSTEM_RAW = STAGE_DIR + "/system.raw";
+    private static final String STAGE_DIR = "/data/local/tmp/hyperboot";
+    private static final String SYSTEM_IMG = STAGE_DIR + "/system.img";
+    private static final String GUEST_DATA = STAGE_DIR + "/guestdata";
 
+    // Verified fallback download: LineageOS 23.2 (Android 16) from MisterZtr GSI.
+    // LineageOS 24.0 images are installed locally from /sdcard/Download.
     private static final String URL_VANILLA = "https://downloads.sourceforge.net/project/misterztr-gsi/LineageOS/Android%2016/LineageOS-23.2-20260524-VANILLA-EXT4-GSI.7z?use_mirror=autoselect";
     private static final String URL_GAPPS = "https://downloads.sourceforge.net/project/misterztr-gsi/LineageOS/Android%2016/LineageOS-23.2-20260524-GAPPS-EXT4-GSI.7z?use_mirror=autoselect";
     private static final long ESTIMATED_VANILLA_BYTES = 922022276L;
     private static final long ESTIMATED_GAPPS_BYTES = 1167859370L;
+
+    private static final String[] STAGE_ASSETS = {
+        "hb_env.sh", "hb_switch.sh", "hb_return.sh",
+        "hb_bridge", "zygote_exec", "propd", "7zz"
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        tvTargetStatus = findViewById(R.id.tv_target_status);
         tvRootStatus = findViewById(R.id.tv_root_status);
         tvOsStatus = findViewById(R.id.tv_os_status);
         tvImageStatus = findViewById(R.id.tv_image_status);
@@ -134,14 +143,13 @@ public class MainActivity extends Activity {
         btnDownloadLineage = findViewById(R.id.btn_download_lineage);
         btnDeleteLineage = findViewById(R.id.btn_delete_lineage);
         btnBootLineage = findViewById(R.id.btn_boot_lineage);
-        btnReturnOneUI = findViewById(R.id.btn_return_oneui);
-        btnBackupLauncher = findViewById(R.id.btn_backup_launcher);
-        btnRestoreLauncher = findViewById(R.id.btn_restore_launcher);
+        btnReturnHyperOS = findViewById(R.id.btn_return_hyperos);
+        btnInstallLocal = findViewById(R.id.btn_install_local);
         btnMenu = findViewById(R.id.btn_menu);
         downloadButtonIdleText = getString(R.string.btn_download_lineage);
 
         setupFlavorSelection();
-        selectedTheme = getSharedPreferences("onelineage", MODE_PRIVATE).getInt("color_theme", 0);
+        selectedTheme = getSharedPreferences("hyperboot", MODE_PRIVATE).getInt("color_theme", 0);
         if (selectedTheme < 0 || selectedTheme > 3) selectedTheme = 0;
         applyTheme();
         extractAssets();
@@ -150,9 +158,8 @@ public class MainActivity extends Activity {
         btnDownloadLineage.setOnClickListener(v -> downloadLineage());
         btnDeleteLineage.setOnClickListener(v -> confirmDeleteLineage());
         btnBootLineage.setOnClickListener(v -> bootLineage());
-        btnReturnOneUI.setOnClickListener(v -> returnToOneUI());
-        btnBackupLauncher.setOnClickListener(v -> backupLauncher());
-        btnRestoreLauncher.setOnClickListener(v -> restoreLauncher());
+        btnReturnHyperOS.setOnClickListener(v -> returnToHyperOS());
+        btnInstallLocal.setOnClickListener(v -> installLocalImage());
         btnMenu.setOnClickListener(v -> showPreferencesDrawer());
     }
 
@@ -230,7 +237,7 @@ public class MainActivity extends Activity {
             addDrawerChoice(choices, themeNames[i], selectedTheme == i,
                     Palette.forTheme(i).accent, palette, () -> {
                         selectedTheme = themeIndex;
-                        getSharedPreferences("onelineage", MODE_PRIVATE).edit()
+                        getSharedPreferences("hyperboot", MODE_PRIVATE).edit()
                                 .putInt("color_theme", selectedTheme).apply();
                         applyTheme();
                         dialog.dismiss();
@@ -302,7 +309,7 @@ public class MainActivity extends Activity {
     }
 
     private void changeLanguage(String languageTag, Dialog dialog) {
-        getSharedPreferences("onelineage", MODE_PRIVATE).edit()
+        getSharedPreferences("hyperboot", MODE_PRIVATE).edit()
                 .putString("app_language", languageTag).apply();
         dialog.dismiss();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -370,7 +377,7 @@ public class MainActivity extends Activity {
 
         int[] cardIds = {
                 R.id.card_system_status, R.id.card_switch_actions,
-                R.id.card_image_management, R.id.card_launcher_safety, R.id.card_operation_log
+                R.id.card_image_management, R.id.card_operation_log
         };
         for (int id : cardIds) {
             View card = findViewById(id);
@@ -378,11 +385,10 @@ public class MainActivity extends Activity {
         }
 
         setThemedButton(btnBootLineage, palette.primary, palette.onPrimary, palette.primary);
-        setThemedButton(btnReturnOneUI, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
+        setThemedButton(btnReturnHyperOS, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
+        setThemedButton(btnInstallLocal, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
         setThemedButton(btnDownloadLineage, palette.raisedSurface, palette.accent, palette.accentRipple);
         setThemedButton(btnDeleteLineage, palette.errorSurface, palette.error, palette.error);
-        setThemedButton(btnBackupLauncher, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
-        setThemedButton(btnRestoreLauncher, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
         setThemedButton(btnMenu, palette.raisedSurface, palette.textPrimary, palette.accentRipple);
 
         logScrollView.setBackground(roundDrawable(palette.logBackground, palette.outline, 16));
@@ -529,9 +535,6 @@ public class MainActivity extends Activity {
     }
 
     // Runs a root shell command with stdout+stderr merged and continuously drained.
-    // Process.waitFor() deadlocks forever if the child fills its stdout/stderr pipe
-    // (~64KB) without anyone reading it - e.g. "rm -rf" spewing a "Device or resource
-    // busy" line per file when rootfs still has stale bind/loop mounts underneath it.
     private int runRootCmdDrained(String cmd) {
         try {
             ProcessBuilder pb = new ProcessBuilder(suBinary, "-c", cmd);
@@ -597,43 +600,61 @@ public class MainActivity extends Activity {
                 }
             });
 
-            // Check active userspace
+            String device = "";
+            String hyper = "";
+            String lineage = "";
             try {
-                Process pOs = Runtime.getRuntime().exec(new String[]{suBinary, "-c", "getprop ro.lineage.version"});
-                BufferedReader osReader = new BufferedReader(new InputStreamReader(pOs.getInputStream()));
-                String osVer = osReader.readLine();
-                pOs.waitFor();
+                Process pProps = Runtime.getRuntime().exec(new String[]{"sh", "-c",
+                        "getprop ro.product.device; getprop ro.mi.os.version.name; " +
+                        "getprop ro.miui.ui.version.name; getprop ro.lineage.version"});
+                BufferedReader propsReader = new BufferedReader(new InputStreamReader(pProps.getInputStream()));
+                device = nonNull(propsReader.readLine());
+                hyper = nonNull(propsReader.readLine());
+                String hyperAlt = nonNull(propsReader.readLine());
+                lineage = nonNull(propsReader.readLine());
+                if (hyper.isEmpty()) hyper = hyperAlt;
+                pProps.waitFor();
+            } catch (Exception ignored) {}
 
-                mainHandler.post(() -> {
-                    if (osVer != null && !osVer.trim().isEmpty()) {
-                        tvOsStatus.setText(getString(R.string.status_userspace_lineage, osVer.trim()));
-                        setSemanticTextColor(tvOsStatus, Color.parseColor("#78D9EC"));
-                        if (tvHeaderSubtitle != null) {
-                            tvHeaderSubtitle.setText(R.string.header_subtitle_lineage);
-                        }
-                    } else {
-                        tvOsStatus.setText(R.string.status_userspace_oneui);
-                        setSemanticTextColor(tvOsStatus, Color.parseColor("#FFD54F"));
-                        if (tvHeaderSubtitle != null) {
-                            tvHeaderSubtitle.setText(R.string.header_subtitle_oneui);
-                        }
+            final String fDevice = device.isEmpty() ? "unknown" : device;
+            final String fHyper = hyper.isEmpty() ? "unknown" : hyper;
+            final String fLineage = lineage;
+            mainHandler.post(() -> {
+                if ("dada".equals(fDevice) && !"unknown".equals(fHyper)) {
+                    tvTargetStatus.setText(getString(R.string.status_target_ok, fHyper));
+                    setSemanticTextColor(tvTargetStatus, Color.parseColor("#A5D6A7"));
+                } else {
+                    tvTargetStatus.setText(getString(R.string.status_target_other, fDevice, fHyper));
+                    setSemanticTextColor(tvTargetStatus, Color.parseColor("#FFB4AB"));
+                }
+                if (!fLineage.isEmpty()) {
+                    tvOsStatus.setText(getString(R.string.status_userspace_lineage, fLineage));
+                    setSemanticTextColor(tvOsStatus, Color.parseColor("#78D9EC"));
+                    if (tvHeaderSubtitle != null) {
+                        tvHeaderSubtitle.setText(R.string.header_subtitle_lineage);
                     }
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> {
-                    tvOsStatus.setText(R.string.status_userspace_oneui_short);
+                } else {
+                    tvOsStatus.setText(getString(R.string.status_userspace_hyperos, fHyper));
                     setSemanticTextColor(tvOsStatus, Color.parseColor("#FFD54F"));
-                });
-            }
+                    if (tvHeaderSubtitle != null) {
+                        tvHeaderSubtitle.setText(R.string.header_subtitle_hyperos);
+                    }
+                }
+            });
 
             checkImageStatus();
         });
     }
 
+    private static String nonNull(String value) {
+        return value == null ? "" : value.trim();
+    }
+
     private void checkImageStatus() {
         executor.execute(() -> {
             try {
-                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c", "[ -f " + SYSTEM_RAW + " ] && ls -lh " + SYSTEM_RAW + " || echo 'MISSING'"});
+                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c",
+                        "[ -f " + SYSTEM_IMG + " ] && ls -lh " + SYSTEM_IMG + " || echo 'MISSING'"});
                 BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
                 String out = reader.readLine();
                 p.waitFor();
@@ -665,43 +686,11 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Size of a bundled asset, or -1 if it cannot be read. */
-    private long assetLength(String asset) {
-        try (android.content.res.AssetFileDescriptor fd = getAssets().openFd(asset)) {
-            return fd.getLength();  // stored (uncompressed) assets, e.g. .jar
-        } catch (Exception ignored) {
-        }
-        try (InputStream in = getAssets().open(asset)) {
-            long n = 0;
-            byte[] buffer = new byte[32768];
-            int read;
-            while ((read = in.read(buffer)) != -1) n += read;
-            return n;
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
     private void extractAssets() {
         executor.execute(() -> {
-            String[] assets = {
-                "switch_to_lineage.sh", "return_to_oneui.sh", "lock_guard.sh",
-                "master_prepare.sh", "master_inner.sh",
-                "zygote_exec", "ol_bridge", "clean_apex_info_list.xml",
-                "services_patched.jar", "framework_patched.jar",
-                "7zz", "PermissionController_patched.apk",
-                "OneLineageKnoxStub.apk", "ol_audioparam.dex",
-                "OneLineageDisplayOverlay.apk",
-                "libaudioclient_aidl_conversion_patched.so",
-                "libaudio_aidl_conversion_common_cpp_patched.so"
-            };
             File filesDir = getFilesDir();
-            for (String asset : assets) {
+            for (String asset : STAGE_ASSETS) {
                 File target = new File(filesDir, asset);
-                if (target.exists() && target.length() > 0 && asset.endsWith(".jar")
-                        && target.length() == assetLength(asset)) {
-                    continue; // Skip re-extracting large jars that are unchanged
-                }
                 try (InputStream in = getAssets().open(asset);
                      OutputStream out = new FileOutputStream(target)) {
                     byte[] buffer = new byte[32768];
@@ -717,16 +706,21 @@ public class MainActivity extends Activity {
             }
             if (isRootGranted) {
                 try {
-                    Runtime.getRuntime().exec(new String[]{
-                        suBinary, "-c",
-                        "mkdir -p " + STAGE_DIR + " && " +
-                        "for f in " + filesDir.getAbsolutePath() + "/*; do " +
-                        "  base=$(basename \"$f\"); " +
-                        "  cp -f \"$f\" \"" + STAGE_DIR + "/$base\"; " +
-                        "done && " +
-                        "cp -f " + filesDir.getAbsolutePath() + "/7zz /data/local/tmp/7zz 2>/dev/null; " +
-                        "chmod 755 " + STAGE_DIR + "/*.sh " + STAGE_DIR + "/zygote_exec " + STAGE_DIR + "/ol_bridge " + STAGE_DIR + "/7zz /data/local/tmp/7zz 2>/dev/null"
-                    }).waitFor();
+                    StringBuilder sync = new StringBuilder();
+                    sync.append("mkdir -p ").append(STAGE_DIR).append(" && chmod 755 ").append(STAGE_DIR);
+                    for (String asset : STAGE_ASSETS) {
+                        File src = new File(filesDir, asset);
+                        sync.append(" && cp -f '").append(src.getAbsolutePath()).append("' '")
+                                .append(STAGE_DIR).append("/").append(asset).append("'");
+                    }
+                    sync.append(" && chmod 755 '").append(STAGE_DIR).append("/hb_switch.sh' '")
+                            .append(STAGE_DIR).append("/hb_return.sh' '")
+                            .append(STAGE_DIR).append("/hb_env.sh' '")
+                            .append(STAGE_DIR).append("/hb_bridge' '")
+                            .append(STAGE_DIR).append("/zygote_exec' '")
+                            .append(STAGE_DIR).append("/propd' '")
+                            .append(STAGE_DIR).append("/7zz'");
+                    Runtime.getRuntime().exec(new String[]{suBinary, "-c", sync.toString()}).waitFor();
                 } catch (Exception ignored) {}
             }
             appendLog(getString(R.string.log_assets_ready));
@@ -890,19 +884,15 @@ public class MainActivity extends Activity {
 
             appendLog(getString(R.string.log_setup_start, STAGE_DIR));
             try {
-                runRootCmdDrained("mkdir -p " + STAGE_DIR + " && chmod 777 " + STAGE_DIR);
+                runRootCmdDrained("mkdir -p " + STAGE_DIR + " && chmod 755 " + STAGE_DIR);
                 appendLog(getString(R.string.log_wiping_userdata));
-                runRootCmdDrained(wipeUserDataCmd());
+                runRootCmdDrained(wipeGuestDataCmd());
 
                 String downloadUrl = (flavor == Flavor.GAPPS) ? URL_GAPPS : URL_VANILLA;
                 final long totalBytes = (flavor == Flavor.GAPPS) ? ESTIMATED_GAPPS_BYTES : ESTIMATED_VANILLA_BYTES;
-                // Download into the app's own cache dir, NOT STAGE_DIR directly: this
-                // process writes as the unprivileged app, and /data/local/tmp paths
-                // created by root are labeled shell_data_file, which SELinux blocks
-                // untrusted_app from writing to no matter what chmod says (this is the
-                // actual cause of "lineage_dl.7z: open failed: EACCES"). su (used below
-                // for extraction) can read the app's cache dir fine, same as
-                // extractAssets() already does for the other staged files.
+                // Download into the app's own cache dir, NOT STAGE_DIR directly:
+                // /data/local/tmp paths created by root are labeled shell_data_file,
+                // which SELinux blocks untrusted_app from writing to.
                 final File targetArchive = new File(getCacheDir(), "lineage_dl.7z");
 
                 appendLog(getString(R.string.log_network_fetch, flavor.name()));
@@ -931,12 +921,16 @@ public class MainActivity extends Activity {
                 });
 
                 appendLog(getString(R.string.log_extracting_archive, targetArchive.getAbsolutePath()));
-                String extractCmd = "rm -f " + STAGE_DIR + "/*.img " + SYSTEM_RAW + "; " +
-                                   STAGE_DIR + "/7zz x -y -o" + STAGE_DIR + " " + targetArchive.getAbsolutePath() + " && " +
-                                   "mv -f " + STAGE_DIR + "/*.img " + SYSTEM_RAW + " && " +
-                                   "rm -f " + targetArchive.getAbsolutePath() + " && chmod 644 " + SYSTEM_RAW;
+                String tmp = STAGE_DIR + "/.install";
+                String extractCmd =
+                        "rm -rf '" + tmp + "' && mkdir -p '" + tmp + "' && " +
+                        "'" + STAGE_DIR + "/7zz' x -y -o'" + tmp + "' '" + targetArchive.getAbsolutePath() + "' && " +
+                        "IMG=$(ls -S '" + tmp + "'/*.img 2>/dev/null | head -n 1) && " +
+                        "[ -n \"$IMG\" ] && rm -f '" + SYSTEM_IMG + "' && mv -f \"$IMG\" '" + SYSTEM_IMG + "' && " +
+                        "rm -rf '" + tmp + "' '" + GUEST_DATA + "' && rm -f '" + targetArchive.getAbsolutePath() + "' && " +
+                        "chmod 644 '" + SYSTEM_IMG + "'";
                 int extRet = runRootCmdDrained(extractCmd);
-                if (extRet != 0 || !new File(SYSTEM_RAW).exists()) {
+                if (extRet != 0 || !new File(SYSTEM_IMG).exists()) {
                     throw new Exception(getString(R.string.log_extract_failed, extRet));
                 }
 
@@ -971,16 +965,69 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void installLocalImage() {
+        if (!isRootGranted) {
+            appendLog(getString(R.string.log_root_required_setup));
+            return;
+        }
+        appendLog(getString(R.string.log_local_install_start));
+        setLogStatus(getString(R.string.status_installing));
+        executor.execute(() -> {
+            try {
+                String tmp = STAGE_DIR + "/.install";
+                String cmd =
+                        "W=" + STAGE_DIR + "; " +
+                        "if [ -f \"$W/session_active\" ]; then echo 'ERROR: HyperBoot session is active'; exit 5; fi; " +
+                        containerUnmountCmd() + "; " +
+                        "SRC=$(ls -t /sdcard/Download/*lineage*.img /sdcard/Download/*lineage*.img.xz /sdcard/Download/*lineage*.7z 2>/dev/null | grep -v '\\.sha256$' | head -n 1); " +
+                        "[ -n \"$SRC\" ] || { echo 'NOIMAGE'; exit 2; }; " +
+                        "echo \"source=$SRC\"; " +
+                        "TMP='" + tmp + "'; rm -rf \"$TMP\"; mkdir -p \"$TMP\"; " +
+                        "case \"$SRC\" in " +
+                        "  *.img) cp -f \"$SRC\" \"$TMP/system.img\" || exit 3 ;; " +
+                        "  *) \"$W/7zz\" x -y -o\"$TMP\" \"$SRC\" >/dev/null || { echo 'EXTRACTFAIL'; exit 3; } ;; " +
+                        "esac; " +
+                        "IMG=$(ls -S \"$TMP\"/*.img 2>/dev/null | head -n 1); " +
+                        "[ -n \"$IMG\" ] || { echo 'NOIMAGE'; exit 4; }; " +
+                        "rm -f \"$W/system.img\"; mv -f \"$IMG\" \"$W/system.img\" && " +
+                        "rm -rf \"$TMP\" \"$W/guestdata\" && chmod 644 \"$W/system.img\" && " +
+                        "echo \"installed=$W/system.img\" && ls -lh \"$W/system.img\"";
+                Process p = new ProcessBuilder(suBinary, "-c", cmd).redirectErrorStream(true).start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                StringBuilder output = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog("  " + line);
+                    output.append(line).append('\n');
+                }
+                int exit = p.waitFor();
+                if (exit == 0) {
+                    appendLog(getString(R.string.log_local_install_done));
+                    setLogStatus(getString(R.string.status_ready));
+                    checkImageStatus();
+                } else if (output.indexOf("NOIMAGE") >= 0) {
+                    appendLog(getString(R.string.log_local_install_none));
+                    setLogStatus(getString(R.string.status_idle));
+                } else {
+                    appendLog(getString(R.string.log_local_install_failed, "exit " + exit));
+                    setLogStatus(getString(R.string.status_error));
+                }
+            } catch (Exception e) {
+                appendLog(getString(R.string.log_local_install_failed, e.getMessage()));
+                setLogStatus(getString(R.string.status_error));
+            }
+        });
+    }
+
     // Unmounts the container rootfs and detaches any loop device backed by a file
-    // under STAGE_DIR. Bounded retry loop (not an unbounded "while mount|grep" loop)
-    // so it can never hang forever, and retries losetup -d once since EBUSY is often
-    // transient right after pkill -9 (kernel hasn't finished releasing the dying
-    // container's private mount namespace yet).
+    // under STAGE_DIR.
     private String containerUnmountCmd() {
         String rootfs = STAGE_DIR + "/rootfs";
         return "BB=$(which busybox 2>/dev/null || echo /data/adb/ksu/bin/busybox); " +
                "[ -x \"$BB\" ] || BB=$(find /data/adb /system /data -name busybox 2>/dev/null | head -n 1); " +
+               "umount -l " + rootfs + "/data 2>/dev/null || true; " +
                "umount -l " + rootfs + "/apex/* 2>/dev/null || true; " +
+               "umount -l " + rootfs + "/metadata 2>/dev/null || true; " +
                "umount -l " + rootfs + "/* 2>/dev/null || true; " +
                "umount -l " + rootfs + " 2>/dev/null || true; " +
                "n=0; while [ $n -lt 50 ] && mount | grep -q '" + rootfs + "'; do " +
@@ -994,9 +1041,10 @@ public class MainActivity extends Activity {
                "fi";
     }
 
-    private String wipeUserDataCmd() {
+    private String wipeGuestDataCmd() {
         return containerUnmountCmd() + "; " +
-               "rm -rf " + STAGE_DIR + "/data " + STAGE_DIR + "/rootfs; mkdir -p " + STAGE_DIR + "/rootfs";
+               "rm -rf " + GUEST_DATA + " " + STAGE_DIR + "/rootfs " + STAGE_DIR + "/.install; " +
+               "mkdir -p " + STAGE_DIR + "/rootfs";
     }
 
     private void confirmDeleteLineage() {
@@ -1013,36 +1061,23 @@ public class MainActivity extends Activity {
             setLogStatus(getString(R.string.status_cleaning));
             appendLog(getString(R.string.log_cleanup_start));
             try {
-                // Only kill zygote64/surfaceflinger/vold/system_server by name if the
-                // LineageOS container's rootfs is actually mounted. If it isn't (e.g.
-                // we're sitting on stock One UI with no switch in progress), those
-                // pidof lookups resolve to the HOST's own real daemons - killing them
-                // crashes/reboots the device instead of cleaning up a container.
                 String cleanupCmd =
-                    "if mount | grep -q '" + STAGE_DIR + "/rootfs '; then " +
-                    "  pkill -9 -f 'ctl.stop zygote' 2>/dev/null || true; " +
-                    "  pkill -9 -f 'ui_activator' 2>/dev/null || true; " +
+                    "W=" + STAGE_DIR + "; " +
+                    "if [ -f \"$W/session_active\" ]; then echo 'ERROR: HyperBoot session is active - return to HyperOS first.'; exit 1; fi; " +
+                    "if mount | grep -q '$W/rootfs '; then " +
                     "  pkill -9 -f 'zygote_exec' 2>/dev/null || true; " +
-                    "  pkill -9 -f 'system_server' 2>/dev/null || true; " +
-                    "  pkill -9 -f org.lineageos 2>/dev/null || true; " +
+                    "  pkill -9 -f 'hb_bridge' 2>/dev/null || true; " +
                     "  pkill -9 -x zygote64 2>/dev/null || true; " +
                     "  kill -9 $(pidof surfaceflinger) 2>/dev/null || true; " +
                     "  kill -9 $(pidof bootanimation) 2>/dev/null || true; " +
-                    // Matched by the container's distinctive vold launch flags, never
-                    // "pidof vold" bare - that would kill the HOST's real vold too if
-                    // both happened to be alive, crashing the device (confirmed live).
-                    "  pkill -9 -f 'blkid_context=u:r:blkid:s0' 2>/dev/null || true; " +
                     "  sleep 0.3; " +
                     "fi; " +
                     containerUnmountCmd() + "; " +
-                    // If a loop device is still stuck busy (namespace teardown lagging),
-                    // truncating frees the backing blocks immediately even though rm -f
-                    // alone would leave them held open by that loop device.
-                    "truncate -s 0 " + SYSTEM_RAW + " 2>/dev/null || true; " +
-                    "rm -f " + SYSTEM_RAW + " " + STAGE_DIR + "/*.img " + STAGE_DIR + "/*.7z " + STAGE_DIR + "/*.img.tmp; " +
-                    "rm -rf " + STAGE_DIR + "/data " + STAGE_DIR + "/rootfs; " +
+                    "truncate -s 0 " + SYSTEM_IMG + " 2>/dev/null || true; " +
+                    "rm -f " + SYSTEM_IMG + " " + STAGE_DIR + "/*.img " + STAGE_DIR + "/*.7z " + STAGE_DIR + "/*.img.tmp; " +
+                    "rm -rf " + GUEST_DATA + " " + STAGE_DIR + "/rootfs " + STAGE_DIR + "/.install; " +
                     "mkdir -p " + STAGE_DIR + "/rootfs; " +
-                    "if [ -f " + SYSTEM_RAW + " ]; then echo 'WARNING: system.raw still present!'; else echo 'Container unmounted, data wiped, and storage freed.'; fi";
+                    "if [ -f " + SYSTEM_IMG + " ]; then echo 'WARNING: system.img still present!'; else echo 'Image unmounted, guest data wiped, and storage freed.'; fi";
 
                 Process p = new ProcessBuilder(suBinary, "-c", cleanupCmd).redirectErrorStream(true).start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
@@ -1050,12 +1085,12 @@ public class MainActivity extends Activity {
                 boolean stillPresent = false;
                 while ((line = reader.readLine()) != null) {
                     appendLog("  " + line);
-                    if (line.contains("WARNING: system.raw still present")) {
+                    if (line.contains("WARNING: system.img still present")) {
                         stillPresent = true;
                     }
                 }
-                p.waitFor();
-                if (stillPresent) {
+                int exit = p.waitFor();
+                if (stillPresent || exit != 0) {
                     appendLog(getString(R.string.log_cleanup_warning));
                     setLogStatus(getString(R.string.status_error));
                 } else {
@@ -1079,27 +1114,20 @@ public class MainActivity extends Activity {
         setLogStatus(getString(R.string.status_switching));
         executor.execute(() -> {
             try {
-                File filesDir = getFilesDir();
-                String syncCmd = "for f in " + filesDir.getAbsolutePath() + "/*; do " +
-                                 "  base=$(basename \"$f\"); " +
-                                 "  cp -f \"$f\" \"" + STAGE_DIR + "/$base\"; " +
-                                 "done && " +
-                                 "chmod 755 " + STAGE_DIR + "/*.sh " + STAGE_DIR + "/zygote_exec " + STAGE_DIR + "/ol_bridge " + STAGE_DIR + "/7zz";
-                Runtime.getRuntime().exec(new String[]{suBinary, "-c", syncCmd}).waitFor();
-
-                String stageScript = STAGE_DIR + "/switch_to_lineage.sh";
-                String cmd = "stageScript=" + STAGE_DIR + "/switch_to_lineage.sh; " +
-                             "chmod 755 $stageScript; " +
-                             "BB=$(which busybox 2>/dev/null || echo /data/adb/ksu/bin/busybox); " +
-                             "[ -x \"$BB\" ] || BB=$(find /data/adb /system /data -name busybox 2>/dev/null | head -n 1); " +
-                             "if [ -n \"$BB\" ] && [ -x \"$BB\" ]; then " +
-                             "  $BB setsid /system/bin/sh $stageScript </dev/null >" + STAGE_DIR + "/takeover_app.log 2>&1 & " +
-                             "else " +
-                             "  nohup /system/bin/sh $stageScript </dev/null >" + STAGE_DIR + "/takeover_app.log 2>&1 & " +
-                             "fi";
-                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c", cmd});
-                p.waitFor();
-                appendLog(getString(R.string.log_takeover_spawned));
+                String cmd = "sh " + STAGE_DIR + "/hb_switch.sh go";
+                Process p = new ProcessBuilder(suBinary, "-c", cmd).redirectErrorStream(true).start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog("  " + line);
+                }
+                int exit = p.waitFor();
+                if (exit == 0) {
+                    appendLog(getString(R.string.log_takeover_spawned));
+                } else {
+                    appendLog(getString(R.string.log_launch_failed, "exit " + exit));
+                    setLogStatus(getString(R.string.status_error));
+                }
             } catch (Exception e) {
                 appendLog(getString(R.string.log_launch_failed, e.getMessage()));
                 setLogStatus(getString(R.string.status_error));
@@ -1107,7 +1135,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void returnToOneUI() {
+    private void returnToHyperOS() {
         if (!isRootGranted) {
             appendLog(getString(R.string.log_root_required_restore));
             return;
@@ -1116,76 +1144,23 @@ public class MainActivity extends Activity {
         setLogStatus(getString(R.string.status_restoring));
         executor.execute(() -> {
             try {
-                String stageScript = STAGE_DIR + "/return_to_oneui.sh";
-                String cmd = "stageScript=" + STAGE_DIR + "/return_to_oneui.sh; " +
-                             "chmod 755 $stageScript; " +
-                             "BB=$(which busybox 2>/dev/null || echo /data/adb/ksu/bin/busybox); " +
-                             "[ -x \"$BB\" ] || BB=$(find /data/adb /system /data -name busybox 2>/dev/null | head -n 1); " +
-                             "if [ -n \"$BB\" ] && [ -x \"$BB\" ]; then " +
-                             "  $BB setsid /system/bin/sh $stageScript </dev/null >" + STAGE_DIR + "/restore_app.log 2>&1 & " +
-                             "else " +
-                             "  nohup /system/bin/sh $stageScript </dev/null >" + STAGE_DIR + "/restore_app.log 2>&1 & " +
-                             "fi";
-                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c", cmd});
-                p.waitFor();
-                appendLog(getString(R.string.log_restore_triggered));
+                String cmd = "sh " + STAGE_DIR + "/hb_switch.sh return";
+                Process p = new ProcessBuilder(suBinary, "-c", cmd).redirectErrorStream(true).start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog("  " + line);
+                }
+                int exit = p.waitFor();
+                if (exit == 0) {
+                    appendLog(getString(R.string.log_restore_triggered));
+                    setLogStatus(getString(R.string.status_idle));
+                } else {
+                    appendLog(getString(R.string.log_restore_failed, "exit " + exit));
+                    setLogStatus(getString(R.string.status_error));
+                }
             } catch (Exception e) {
                 appendLog(getString(R.string.log_restore_failed, e.getMessage()));
-                setLogStatus(getString(R.string.status_error));
-            }
-        });
-    }
-
-    private void backupLauncher() {
-        executor.execute(() -> {
-            setLogStatus(getString(R.string.status_backing_up));
-            appendLog(getString(R.string.log_backup_start));
-            try {
-                String cmd = "mkdir -p /data/local/tmp/lineage_backups && " +
-                             "cp -a /data/user/0/com.sec.android.app.launcher/databases/* /data/local/tmp/lineage_backups/ 2>/dev/null && " +
-                             "ls -la /data/local/tmp/lineage_backups/";
-                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c", cmd});
-                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    appendLog("  " + line);
-                }
-                p.waitFor();
-                appendLog(getString(R.string.log_backup_done));
-                setLogStatus(getString(R.string.status_idle));
-            } catch (Exception e) {
-                appendLog(getString(R.string.log_backup_failed, e.getMessage()));
-                setLogStatus(getString(R.string.status_error));
-            }
-        });
-    }
-
-    private void restoreLauncher() {
-        executor.execute(() -> {
-            setLogStatus(getString(R.string.status_restoring));
-            appendLog(getString(R.string.log_launcher_restore_start));
-            try {
-                String cmd = "if [ -d /data/local/tmp/lineage_backups ]; then " +
-                             "LAUNCHER_DATA=/data/user/0/com.sec.android.app.launcher; " +
-                             "L_UID=$(stat -c %u $LAUNCHER_DATA 2>/dev/null || echo 10160); " +
-                             "L_GID=$(stat -c %g $LAUNCHER_DATA 2>/dev/null || echo 10160); " +
-                             "cp -a /data/local/tmp/lineage_backups/* $LAUNCHER_DATA/databases/ && " +
-                             "chown -R ${L_UID}:${L_GID} $LAUNCHER_DATA/databases && " +
-                             "chmod 771 $LAUNCHER_DATA/databases && " +
-                             "chmod 660 $LAUNCHER_DATA/databases/* && " +
-                             "am force-stop com.sec.android.app.launcher && " +
-                             "am start -a android.intent.action.MAIN -c android.intent.category.HOME && " +
-                             "echo 'Restored launcher successfully with UID '${L_UID}; else echo 'No backup found!'; fi";
-                Process p = Runtime.getRuntime().exec(new String[]{suBinary, "-c", cmd});
-                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    appendLog("  " + line);
-                }
-                p.waitFor();
-                setLogStatus(getString(R.string.status_idle));
-            } catch (Exception e) {
-                appendLog(getString(R.string.log_launcher_restore_failed, e.getMessage()));
                 setLogStatus(getString(R.string.status_error));
             }
         });

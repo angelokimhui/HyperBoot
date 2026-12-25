@@ -6,11 +6,11 @@
 // /data/zygote_stderr.log (only opened for setup errors), then execs
 // app_process64 as zygote64.
 //
-// The environment is INHERITED from the caller (master_inner.sh), with the
+// The environment is INHERITED from the caller (hb_switch.sh), with the
 // Android basics filled in only when missing. The original binary hardcoded
-// the LineageOS 23.2 BOOTCLASSPATH/SYSTEMSERVERCLASSPATH, which made every
+// the LineageOS 24.0 BOOTCLASSPATH/SYSTEMSERVERCLASSPATH, which made every
 // other GSI unbootable (HyperOS needs its miui/xiaomi/mediatek boot jars);
-// master_inner.sh now derives the classpaths from the guest's own fragments.
+// hb_switch.sh now derives the classpaths from the guest's own fragments.
 //
 // Build (NDK, static so it needs nothing from the guest or the host):
 //   aarch64-linux-android35-clang -static -O2 -s -o assets/zygote_exec native/zygote_exec.c

@@ -1,8 +1,8 @@
-name: Build ol_bridge
+name: Build HyperBoot native helpers
 on:
   push:
     branches: [main]
-    paths: ['native/**', '.github/workflows/ol-bridge.yml']
+    paths: ['native/**', '.github/workflows/hyperboot-bridge.yml']
   workflow_dispatch:
 jobs:
   build:
@@ -12,8 +12,8 @@ jobs:
       - run: bash native/build_native.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ol_bridge
-          path: assets/ol_bridge
+          name: hb_bridge
+          path: assets/hb_bridge
       - uses: actions/upload-artifact@v4
         with:
           name: zygote_exec

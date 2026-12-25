@@ -7,7 +7,7 @@ BUILD_DIR="$PROJECT_DIR/build"
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-34.0.0}"
 ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-34}"
-OUT_APK="${OUT_APK:-$PROJECT_DIR/out/OneLineage.apk}"
+OUT_APK="${OUT_APK:-$PROJECT_DIR/out/HyperBoot.apk}"
 KEYSTORE="${KEYSTORE:-$PROJECT_DIR/keystore/debug.keystore}"
 KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
 KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
@@ -80,14 +80,14 @@ echo "=== 4. Compiling Java sources ==="
 javac -source 1.8 -target 1.8 \
     -cp "$PLATFORM_JAR" \
     -d "$BUILD_DIR/classes" \
-    src/com/wewaffles/onelineage/MainActivity.java \
-    "$BUILD_DIR/gen/com/wewaffles/onelineage/R.java"
+    src/com/hyperboot/MainActivity.java \
+    "$BUILD_DIR/gen/com/hyperboot/R.java"
 
 echo "=== 5. Generating Dalvik executable ==="
 "$D8" \
     --lib "$PLATFORM_JAR" \
     --output "$BUILD_DIR/dex" \
-    "$BUILD_DIR/classes/com/wewaffles/onelineage"/*.class
+    "$BUILD_DIR/classes/com/hyperboot"/*.class
 
 echo "=== 6. Packaging classes.dex ==="
 if command -v zip >/dev/null 2>&1; then
@@ -110,7 +110,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
         -keyalg RSA \
         -keysize 2048 \
         -validity 10000 \
-        -dname "CN=OneLineage Development,O=OneLineage,C=US"
+        -dname "CN=HyperBoot Development,O=HyperBoot,C=US"
 fi
 
 "$APKSIGNER" sign \

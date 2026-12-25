@@ -18,9 +18,9 @@ OUT=/sdcard/Download/hl_display_test.txt
 case "$1" in
 dry|go)
     # Run from /data: /sdcard disappears when the HyperOS framework stops.
-    [ -f $W/system.img ] && [ -f /sdcard/Download/ol_bridge ] || { echo "Need ol_bridge in Download and $W/system.img"; exit 1; }
-    grep -qa android.hardware.biometrics. /sdcard/Download/ol_bridge || { echo "Old ol_bridge: download the newest one"; exit 1; }
-    cp /sdcard/Download/ol_bridge $W/ol_bridge && chmod 755 $W/ol_bridge && cp "$0" $W/display.sh || exit 1
+    [ -f $W/system.img ] && [ -f /sdcard/Download/hb_bridge ] || { echo "Need hb_bridge in Download and $W/system.img"; exit 1; }
+    grep -qa android.hardware.biometrics. /sdcard/Download/hb_bridge || { echo "Old hb_bridge: download the newest one"; exit 1; }
+    cp /sdcard/Download/hb_bridge $W/hb_bridge && chmod 755 $W/hb_bridge && cp "$0" $W/display.sh || exit 1
     rm -f $LOG
     if [ "$1" = dry ]; then
         echo "Dry run (a few minutes)..."
@@ -122,7 +122,7 @@ echo "$(date +%T) HyperOS UI stopped"
 # 3. Private binder registry, bridge, guest display.
 mount -t binder binder $P || die "binderfs failed"
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready > $W/bridge.log 2>&1 &
+$W/hb_bridge /dev/binderfs/binder $P/binder $W/bridge_ready > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 for d in binder hwbinder vndbinder; do mount --bind $P/$d /dev/binderfs/$d || die "bind $d failed"; done

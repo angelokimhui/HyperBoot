@@ -1,18 +1,23 @@
-OneLineage
-Copyright 2026 WeWaffles and the OneLineage contributors
+HyperBoot
+Copyright 2026 the HyperBoot contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This product includes code adapted from OneOS
+This product includes code and script design adapted from OneOS
 (https://github.com/fahadalijaved/OneOS), Copyright the OneOS authors,
-licensed under the Apache License, Version 2.0:
-  - tools/patches/sec_ims_signature.py
-  - tools/patches/sec_ims_members.py
-Each file's header describes the changes made for OneLineage.
+licensed under the Apache License, Version 2.0.
+  - Native binder bridge and private-namespace/guest-property approach in
+    native/hb_bridge/hb_bridge.c, native/propd.c, native/zygote_exec.c, and
+    the session setup in assets/hb_switch.sh.
+  - Earlier OneOS-derived patches were removed from this repository.
 
-The patched framework files in assets/ (framework_patched.jar,
-services_patched.jar, libstagefright_patched.so and similar) are modified
-builds of LineageOS / Android Open Source Project components and remain under
-their original licenses. Samsung software that OneLineage loads from the
-phone at run time (such as com.sec.imsservice) is not part of this
-repository and is not covered by this license.
+The LineageOS GSI used with HyperBoot is produced by third parties
+(MisterZtr GSI builds and other LineageOS 24.0 GSI builders) and remains
+under its own licenses. LineageOS and Android are trademarks of their
+respective owners.
+
+The bundled `7zz` binary is 7-Zip, Copyright Igor Pavlov, distributed under
+the GNU LGPL and BSD-style licenses; see the 7-Zip documentation for details.
+
+Samsung, One UI, and OneOS-specific software are not part of this
+repository and are not covered by this license.

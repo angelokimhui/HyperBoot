@@ -1,12 +1,12 @@
 #!/system/bin/sh
 # Starts the Android 17 zygote inside the GSI with its own sockets and lets it
 # fork the first system_server, while HyperOS keeps running. No screen switch.
-# Needs ol_bridge, zygote_exec and propd in Download and system.img from hl_gsi_check.sh.
+# Needs hb_bridge, zygote_exec and propd in Download and system.img from hl_gsi_check.sh.
 # Run: su -c sh /sdcard/Download/hl_system_test.sh
 OUT=/sdcard/Download/hl_system_test.txt
 BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
-SRC=/sdcard/Download/ol_bridge
+SRC=/sdcard/Download/hb_bridge
 ZSRC=/sdcard/Download/zygote_exec
 PSRC=/sdcard/Download/propd
 R=$W/rootfs
@@ -22,11 +22,11 @@ if [ "$1" != "--inside" ]; then
         echo "Refusing: this test targets Xiaomi 15 (dada) running HyperOS; found device '$device', HyperOS '$hyper'."
         exit 1
     }
-    [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge, zygote_exec and propd in Download and $W/system.img"; exit 1; }
+    [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || { echo "Need hb_bridge, zygote_exec and propd in Download and $W/system.img"; exit 1; }
     for m in REFUSED android.hardware.biometrics. HAL-only IApexService; do
-        grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
+        grep -qa "$m" $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     done
-    cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
+    cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     cp $ZSRC $W/zygote_exec && chmod 755 $W/zygote_exec || exit 1
     cp $PSRC $W/propd && chmod 755 $W/propd || exit 1
     host_ss_before=$(pidof system_server 2>/dev/null)
@@ -106,7 +106,7 @@ for f in $R/system/apex/* $R/system/system_ext/apex/*; do
 done
 
 # Bridge last: its apexservice stand-in needs the list built above.
-$W/ol_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
+$W/hb_bridge $W/host_binder $P/binder $W/bridge_ready -hal -apex=$W/apex.list > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 i=0

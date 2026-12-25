@@ -1,8 +1,8 @@
-// OneLineage binder bridge (docs/ISOLATION.md, phase 3).
+// HyperBoot binder bridge (docs/ISOLATION.md, phase 3).
 //
 // Connects two binder contexts that otherwise cannot see each other:
-//   HOST  - One UI's /dev/binderfs/binder (its servicemanager is handle 0)
-//   GUEST - Lineage's private binderfs instance (Lineage's own servicemanager)
+//   HOST  - HyperOS's /dev/binderfs/binder (its servicemanager is handle 0)
+//   GUEST - LineageOS's private binderfs instance (LineageOS's own servicemanager)
 //
 // It talks to the kernel driver directly (no libbinder: one libbinder process
 // can only use one binder context). Every remote object that crosses is
@@ -11,7 +11,7 @@
 // descriptors are passed through.
 //
 // Services are mirrored both ways by name, except a denylist of security
-// services that hold One UI state (keystore, gatekeeper service, vold, Weaver,
+// services that hold HyperOS state (keystore, gatekeeper service, vold, Weaver,
 // authsecret, ...). The guest gets local stubs for Weaver and AuthSecret that
 // fail every call, so its LockSettings treats them as unavailable instead of
 // blocking on them, and never reaches the host's.
@@ -71,7 +71,7 @@ static void logf_(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "%02d:%02d:%02d [ol_bridge] %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, buf);
+    fprintf(stderr, "%02d:%02d:%02d [hb_bridge] %s\n", tm.tm_hour, tm.tm_min, tm.tm_sec, buf);
     fflush(stderr);
 }
 #define LOG(...) logf_(__VA_ARGS__)
@@ -559,7 +559,7 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
 // the bridge cannot deliver a death notice for one node (binder only reports
 // a node dead when its owning process dies), so the guest keeps the stale
 // handle and never asks for a new one.
-//  - ISupplicant.terminate() (0xd, one-way, no arguments; read from Lineage's
+//  - ISupplicant.terminate() (0xd, one-way, no arguments; read from LineageOS's
 //    service-wifi ISupplicant$Stub$Proxy). Lineage sends it when Wi-Fi is
 //    turned off; with the host wpa_supplicant gone, Wi-Fi could not be turned
 //    on again (DeadObjectException in addStaInterface). Dropped, so the
@@ -608,7 +608,7 @@ static int refuse_guest_call(const struct binder_transaction_data *tr) {
     return 0;
 }
 
-// INetd.ipSecSetEncapSocketOwner(socket, newUid) (code 19, read from Lineage's
+// INetd.ipSecSetEncapSocketOwner(socket, newUid) (code 19, read from LineageOS's
 // services.jar INetd$Stub). netd only hands an IPsec UDP-encap socket to newUid
 // if the binder caller owns the socket. The guest system_server (uid 1000)
 // owns it, but every guest call reaches host netd from the bridge (root), so
@@ -640,7 +640,7 @@ static void adopt_guest_socket(const struct binder_transaction_data *tr) {
 
 // ICameraService.connectDevice(callbacks, cameraId, int, int,
 // CameraCompatibilityInfo, AttributionSourceState clientAttribution, int,
-// boolean) (code 4, from Lineage's framework ICameraService$Stub). The guest
+// boolean) (code 4, from LineageOS's framework ICameraService$Stub). The guest
 // app puts its own pid and uid in clientAttribution, but the call reaches host
 // cameraserver from the bridge (root), and CameraService rejects a uid that is
 // not the caller's ("don't trust clientUid"). The bridge sets them to -1
@@ -669,14 +669,14 @@ static void use_bridge_camera_identity(const struct binder_transaction_data *tr,
     LOG("camera connect from uid %d: client identity not found", uid);
 }
 
-// AIDL interfaces where One UI inserted methods, so its transaction codes
-// differ from Lineage's (read from both framework.jar Stub TRANSACTION_*
+// AIDL interfaces where HyperOS inserted methods, so its transaction codes
+// differ from LineageOS's (read from both framework.jar Stub TRANSACTION_*
 // constants). Guest calls to host objects get their code moved by `delta`
 // when it is in [first, last].
 static const struct { const char *iface; uint32_t first, last; int delta; } REMAP[] = {
-    // One UI adds setParameters as 12.
+    // HyperOS adds setParameters as 12.
     {"android.hardware.camera2.ICameraDeviceUser", 12, 26, 1},
-    // One UI adds notifyDeviceStateChangeSync as 23.
+    // HyperOS adds notifyDeviceStateChangeSync as 23.
     {"android.hardware.ICameraService", 23, 25, 1},
 };
 
@@ -948,7 +948,7 @@ static int sm_add(int ctx, const char *name, node_t *nd, int32_t stab) {
     return ex;
 }
 
-// Services that hold One UI state. Never mirrored in either direction.
+// Services that hold HyperOS state. Never mirrored in either direction.
 static const char *DENY[] = {
     "manager",
     "android.hardware.weaver.",
@@ -1091,7 +1091,7 @@ static void sync_once(int initial) {
             VLOG("host->guest %s (on demand): addService failed (%d)", n, ex);
         }
     }
-    // guest -> host (Lineage's framework services, needed by host daemons
+    // guest -> host (LineageOS's framework services, needed by host daemons
     // such as audioserver, cameraserver and imsd)
     // Not in -hal mode: HyperOS's registry is left alone.
     for (size_t i = 0; !g_hal_only && i < gn.n; i++) {
@@ -1175,7 +1175,7 @@ int main(int argc, char **argv) {
         }
     }
     signal(SIGPIPE, SIG_IGN);
-    // Lineage's system_server watchdog asks debuggerd for backtraces of the
+    // LineageOS's system_server watchdog asks debuggerd for backtraces of the
     // HAL processes it talks to - through the bridge, that is us. A static
     // binary has no debuggerd handler, so its signal (BIONIC_SIGNAL_DEBUGGER,
     // SIGRTMIN+3) would silently kill the bridge and every mirrored service.

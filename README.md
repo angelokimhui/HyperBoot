@@ -1,74 +1,109 @@
-# OneLineage
+# HyperBoot
 
- **NOTE: OneLineage is just a proof of concept, this repo should provide you with enough to port other roms to bootloader locked devices, the lineageos with this repo is just a demo of this capability, and therefore does not fully work. Have fun!**
+Boot a **LineageOS 24.0 (Android 17) EXT4 GSI** on a **Xiaomi 15 (`dada`) running HyperOS** without flashing a second partition and without touching HyperOS's `/data`.
 
- **IF YOU TRY THIS ON OTHER DEVICES AND IT DOESN'T WORK, I CANNOT HELP YOU, I DO NOT HAVE YOUR DEVICE FOR TESTING
-Hot-switch between stock **One UI** and a **LineageOS 23.2 (Android 16) GSI** on a rooted Samsung phone, with no reflashing and no second partition. OneLineage stages the GSI under `/data/local/tmp`, pivots into it as a container with its own zygote and system_server, and can hand the screen back to One UI.
+HyperBoot keeps the HyperOS kernel, vendor, and radio in place. It stops HyperOS's framework and SurfaceFlinger just for the session, then runs the GSI's SurfaceFlinger, zygote, and `system_server` inside a private mount namespace with a private binder registry, a private property service, and a HAL-only bridge to the host's hardware services. Guest `/data` lives in its own persistent directory under `/data/local/tmp/hyperboot/guestdata`.
 
-> ## Disclaimer
-> **This has been tested on only a handful of devices, and it seems if you want to install it without making modifications, it has to be on Android 16**
-> It may not work on other Samsung models, other One UI versions, or other devices at all. It is experimental, it replaces core parts of a running system, and it can crash, hang or soft-brick your phone, fill `/data`, or break radio/SMS. **Back up everything first. Use at your own risk.**
-> Also, I did use AI a fair bit in this project, it would have taken a LOT longer without it.
-
-> Hey, Contributor RealThalesGit here, if you somewhat get throw back to one ui after getting stuck at lineage boot screen, check your manager modules.
+> **Disclaimer**
+> This is experimental software that replaces running userspace services for the duration of a session. It can crash, hang, or soft-boot your phone. Keep a backup of anything important and make sure you can run `su` from a computer or recovery if something goes wrong. Use at your own risk. HyperBoot targets **Xiaomi 15 (`dada`) on HyperOS with KernelSU** only.
 
 ## Requirements
-- A rooted samsung phone (the tested ones are: S26 Ultra, Base S26, and Samsung A25, both at One UI 8.5.) (Can be temp-root too.)
-- Enough free space on `/data` for the extracted GSI
-- Internet access for the GSI download (LineageOS 23.2 GSI, EXT4, VANILLA or GAPPS builds from SourceForge)
 
-## What's in here
+- Xiaomi 15 (`dada`) running HyperOS with KernelSU root (`su -c` gives uid=0)
+- A LineageOS 24.0 EXT4 arm64 GSI image. The app's **Install Image from Download** button uses the newest `*lineage*.img` / `.img.xz` / `.7z` in `/sdcard/Download`. The image used during development is `lineage-24.0-20261210-UNOFFICIAL-EXT4-arm64_buN4.img.xz`.
+- Free space on `/data` for the image (~3.1 GB) plus guest data
+- The LineageOS 23.2 SourceForge download in the app is a fallback only; local 24.0 images are recommended.
+
+## Using the app
+
+Build and install `out/HyperBoot.apk` (package `com.hyperboot`). On first launch the app:
+
+1. Extracts `hb_env.sh`, `hb_switch.sh`, `hb_return.sh`, `hb_bridge`, `zygote_exec`, `propd`, and `7zz` from its assets.
+2. Copies them to `/data/local/tmp/hyperboot/` as root and marks the helpers executable.
+3. Shows whether the device is the supported target, whether root is active, and whether `system.img` is installed.
+
+Buttons:
+
+- **Install Image from Download** – finds the newest LineageOS image in `/sdcard/Download` and installs it as `/data/local/tmp/hyperboot/system.img` (extracts `.xz` / `.7z` with the bundled `7zz`). Guest `/data` is reset for a fresh first boot.
+- **Download & Install** – downloads the option selected below it from MisterZtr's SourceForge releases (LineageOS 23.2 Vanilla or MindTheGapps) and installs it the same way.
+- **Switch to LineageOS** – runs `hb_switch.sh go`. HyperOS's screen is handed over to the guest. The first boot can take a few minutes.
+- **Return to HyperOS** – runs `hb_return.sh` (useful if a session is still tearing down).
+
+While LineageOS is running, the HyperBoot app is not running (HyperOS's zygote is stopped). Return to HyperOS by:
+
+- pressing **Volume Up + Volume Down** together,
+- creating `/data/return_request` inside the guest (inside guest `/data`), or
+- simply rebooting the phone (HyperBoot never modifies HyperOS partitions or `/data`).
+
+If the guest does not become ready within 8 minutes, a deadman watchdog reboots back to HyperOS automatically.
+
+## Command line
+
+All scripts are installed under `/data/local/tmp/hyperboot` after the app has been opened once:
+
+```sh
+su -c sh /data/local/tmp/hyperboot/hb_switch.sh dry     # mount GSI read-only and report APEXes
+su -c sh /data/local/tmp/hyperboot/hb_switch.sh go      # start a LineageOS session
+su -c sh /data/local/tmp/hyperboot/hb_switch.sh status  # show session state and image info
+su -c sh /data/local/tmp/hyperboot/hb_switch.sh return  # request a return to HyperOS
+su -c sh /data/local/tmp/hyperboot/hb_return.sh         # same as "return"
+```
+
+`hb_switch.sh go` writes its log to `/data/local/tmp/hyperboot/hyperboot.log` and copies it to `/sdcard/Download/hyperboot.txt` when the session ends.
+
+## Layout
+
+```
+/data/local/tmp/hyperboot/
+  hb_env.sh, hb_switch.sh, hb_return.sh   session scripts
+  hb_bridge, zygote_exec, propd, 7zz      static helpers
+  system.img                              read-only LineageOS GSI (loop-mounted)
+  guestdata/                              persistent guest /data (bound over guest /data)
+  rootfs/                                 transient mount point for the GSI
+  binderfs/                               private binderfs instance for the session
+  run/                                    per-session APEX list and bridge markers
+  session_active, session_ok, return_request, inside.pid, session.pids
+  hyperboot.log, bridge.log, propd.log, sm.log, zygote.log, anim.log
+```
+
+## How it works
+
+1. **GSI and APEXes.** `system.img` is mounted read-only with a loop device. Every APEX in `/system/apex` and `/system/system_ext/apex` is extracted to a payload image and mounted under the guest `/apex` tmpfs, and `apex-info-list.xml` is generated for the guest.
+2. **Persistent guest `/data`.** `guestdata/` is bind-mounted over the GSI's `/data`. On first use the skeleton (`/data/misc`, `/data/user/0`, `/data/apex`, storage views, etc.) is created and SELinux-labeled. Later sessions reuse it.
+3. **Display handover.** HyperOS `zygote` and `surfaceflinger` are stopped and kept stopped, and the vendor composer is restarted without reviving HyperOS's SurfaceFlinger. Guest `surfaceflinger` and `bootanimation` take over the display.
+4. **Private binder registry.** A fresh binderfs instance is mounted and bind-mounted over `/dev/binderfs/{binder,hwbinder,vndbinder}` inside the session namespace. A guest `servicemanager` runs in `u:r:servicemanager:s0`.
+5. **HAL-only bridge.** `hb_bridge` mirrors only hardware/HAL services from HyperOS's registry into the guest registry and registers small guest stubs for `vold`, `netd`, `suspend_control`, `apexservice`, and security services. Host framework and security services are hidden from the guest; the bridge refuses destructive calls to Gatekeeper/KeyMint.
+6. **Guest property service.** `propd` creates a private property area for the guest, seeding it from the guest's `build.prop` files and a filtered snapshot of host properties.
+7. **Guest framework.** `derive_classpath` produces `BOOTCLASSPATH`, guest `keystore2`, `gatekeeperd`, and `credstore` start, then `surfaceflinger`, `bootanimation`, and `zygote_exec` start `zygote`/`system_server` inside a pivot-rooted namespace. `installd`, `artd`, `idmap2d`, and `storaged` are launched there.
+8. **Return.** The guest processes are killed, mounts and loop devices are torn down, and HyperOS's `zygote` and `surfaceflinger` are started again.
+
+## Repository layout
+
 | Path | What it is |
 | --- | --- |
-| `src/`, `res/`, `AndroidManifest.xml` | The Android app (`com.wewaffles.onelineage`) |
-| `assets/master_prepare.sh` | Stages the rootfs, binds the patched files, fixes labels/ownership |
-| `assets/master_inner.sh` | Runs inside the container, starts the guest zygote |
-| `assets/switch_to_lineage.sh` / `return_to_oneui.sh` | Switch in and back out |
-| `assets/zygote_exec` | Static aarch64 launcher for the guest zygote |
-| `build_apk.sh` | Builds and signs the APK |
-
-## Patches
-
-### Patched system files (bind-mounted over the GSI)
-- `services_patched.jar` over `system/framework/services.jar`
-- `framework_patched.jar` over `system/framework/framework.jar`
-- `PermissionController_patched.apk`: removes the `android.permission.RANGING` reference so runtime-permission dialogs stop crashing (Samsung's PermissionController needs a permission the LineageOS 23.2 platform doesn't define)
-- Optional bind-mounts when present: `framework-res_patched.apk`, `libaudio_aidl_conversion_common_cpp_patched.so`, `libaudioclient_aidl_conversion_patched.so`
-
-### Boot and environment fixes
-1. **APEX paths in the container.** Host `/system/apex` and `/system_ext/apex` are bound into the rootfs after the GSI payloads are extracted, so PackageManagerService stops dying in `scanApexPackages`.
-2. **SELinux labels on the staged `/data`.** The tree is relabeled like a real `/data` (`system_data_file`, per-package `app_data_file`) instead of `shell_data_file`. Also `setenforce 0` during the takeover and `setenforce 1` on return.
-3. **Audio hang.** Host `audioserver`/`cameraserver` are left running (they used to be stopped/frozen, which deadlocked `AudioService`). Only the host zygote is suppressed.
-4. **Runaway `sf.log`.** SurfaceFlinger output goes to `/dev/null` (it was growing to hundreds of MB in minutes).
-5. **App data ownership.** `fix_app_dirs.sh` re-owns app data dirs to the uid PackageManager assigned, strips write bits from dex/apk/jar files (ART refuses writable dex), and creates missing dirs such as `/data/misc/bluedroid`.
-6. **No installd.** `ensure_app_storage.sh` plus a 15 s sweeper create `/data/user/0`, `/data/user_de/0` and shared-storage dirs for new installs, so apps installed inside Lineage can launch.
-7. **Gesture navigation.** Overlay idmaps are generated with `idmap2 --ignore-overlayable` before zygote starts.
-8. **Bluetooth crash loop** fixed by creating `/data/misc/bluedroid` before boot.
-9. **adb.** `Settings.Global.ADB_ENABLED` is pre-seeded, host `adb_keys` are copied into the guest, and `adb_watchdog.sh` keeps adbd and the USB gadget alive.
-10. **Networking.** The preferred APN is switched to `IPV4V6`, and `net_fix.sh` maintains a private routing table (4242) because the guest's ConnectivityService can't program the host's netd.
-11. **SMS.** `ims_watchdog.sh` keeps One UI's `imsd` running and `switch_to_lineage.sh` waits for voice registration before pivoting.
-12. **Boot diagnostics.** Each boot writes `/data/boot_failures.log`.
-
-## Isolated mode
-Isolated mode gives Lineage its own binder registry and its own keystore, gatekeeper and credential state, with `ol_bridge` passing One UI's hardware services in (see docs/ISOLATION.md). It keeps One UI's lock screen safe and is what the camera, Wi-Fi calling and the touch, audio and Wi-Fi fixes were tested on. It is opt-in for now: run `su -c touch /data/local/tmp/lineage_stage/data/local/tmp/ol_isolate` before switching.
-
-## Known issues
-Tested on an SM-S948U (T-Mobile) in isolated mode. On other phones, expect more of these.
-- Returning to One UI needs a reboot. `return_to_oneui.sh` restores and checks One UI's lock-screen state first and says when the reboot is safe.
-- Calls work both ways, but some outgoing calls fail with "call failed". Dialing with the country code (`+1...`) may help.
-- Wi-Fi calling registers, but call audio over Wi-Fi is untested.
-- RCS chats don't work ("RCS chat status not supported"): Google's RCS provisioning turns it off for this setup.
-- NFC doesn't work (the guest has no NFC service), and Bluetooth is untested.
-- Developer options crash (the guest registers no `adb` service).
-- DTMF tones glitch, and deep-buffer audio hangs, so it stays disabled.
-- Never kill the host `netd` while Lineage is running.
+| `src/com/hyperboot/MainActivity.java`, `res/`, `AndroidManifest.xml` | Android app (`com.hyperboot`) |
+| `assets/hb_env.sh`, `assets/hb_switch.sh`, `assets/hb_return.sh` | HyperBoot session scripts installed to `/data/local/tmp/hyperboot` |
+| `assets/hb_bridge`, `assets/zygote_exec`, `assets/propd` | Static aarch64 helpers (sources in `native/`) |
+| `assets/7zz` | ARM64 7-Zip used to unpack `.xz` / `.7z` GSI archives on device |
+| `native/hb_bridge/hb_bridge.c` | Binder bridge between HyperOS and the guest |
+| `native/propd.c`, `native/zygote_exec.c` | Guest property service and zygote launcher |
+| `native/build_native.sh`, `.github/workflows/hyperboot-bridge.yml` | Build the static helpers with the Android NDK / CI |
+| `xiaomi/` | Device probe and test scripts used to validate the HyperOS port |
+| `docs/ISOLATION.md` | Isolation design notes and findings |
+| `build_apk.sh` | Builds and signs `out/HyperBoot.apk` |
 
 ## Building
-Set `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) to your Android SDK directory, install JDK 17, Android SDK build-tools 34.0.0 and the android-34 platform, then run `./build_apk.sh`. The script writes the APK to `out/OneLineage.apk` and creates a development keystore on first use. You can override `BUILD_TOOLS_VERSION`, `ANDROID_PLATFORM`, and `OUT_APK`; set `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS`, and `KEY_PASS` to sign with your own keystore.
+
+Set `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) to your Android SDK directory, install JDK 17, Android SDK build-tools 34.0.0, and the android-34 platform, then run `./build_apk.sh`. The script writes the APK to `out/HyperBoot.apk` and creates a development keystore on first use. You can override `BUILD_TOOLS_VERSION`, `ANDROID_PLATFORM`, and `OUT_APK`; set `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS`, and `KEY_PASS` to sign with your own keystore.
+
+To rebuild the native helpers, set `ANDROID_NDK_HOME` and run `bash native/build_native.sh`.
 
 ## Credits
-LineageOS GSI builds by MisterZtr (SourceForge). LineageOS and Android are trademarks of their respective owners. Not affiliated with Samsung, Google or LineageOS.
-WeWaffles (creator of OneLineage)
+
+- Binder-bridge, private-namespace, and guest-prop concepts adapted from [OneOS](https://github.com/fahadalijaved/OneOS) (Apache-2.0).
+- Xiaomi 15 port and HyperBoot integration by the HyperBoot contributors.
+- LineageOS GSI 23.2 builds by MisterZtr; LineageOS and Android are trademarks of their respective owners.
 
 ## License
-OneLineage is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attributions, including code adapted from [OneOS](https://github.com/fahadalijaved/OneOS), and for the parts of this repository that keep their own licenses.
+
+HyperBoot is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attributions.

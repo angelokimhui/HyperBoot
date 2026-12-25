@@ -2,22 +2,22 @@
 # Starts the Android 17 keystore2 and gatekeeperd against the bridged secure
 # hardware, chrooted in the GSI, while HyperOS keeps running. No screen switch.
 # Remove the HyperOS pattern and fingerprints and back up first.
-# Needs the newest ol_bridge in Download and system.img from hl_gsi_check.sh.
+# Needs the newest hb_bridge in Download and system.img from hl_gsi_check.sh.
 # Run: su -c sh /sdcard/Download/hl_security_test.sh
 OUT=/sdcard/Download/hl_security_test.txt
 BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
-SRC=/sdcard/Download/ol_bridge
+SRC=/sdcard/Download/hb_bridge
 R=$W/rootfs
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
 { [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 if [ "$1" != "--inside" ]; then
-    [ -f $SRC ] && [ -f $W/system.img ] || { echo "Need ol_bridge in Download and $W/system.img"; exit 1; }
+    [ -f $SRC ] && [ -f $W/system.img ] || { echo "Need hb_bridge in Download and $W/system.img"; exit 1; }
     for m in REFUSED android.hardware.biometrics.; do
-        grep -qa "$m" $SRC || { echo "Old ol_bridge: download the newest one"; exit 1; }
+        grep -qa "$m" $SRC || { echo "Old hb_bridge: download the newest one"; exit 1; }
     done
-    cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
+    cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     echo "Testing (a few minutes)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
     {
@@ -45,7 +45,7 @@ mkdir -p $P
 rm -f $W/bridge_ready
 mount -t binder binder $P || { echo "RESULT: binderfs failed"; exit 1; }
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
+$W/hb_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 for d in binder hwbinder vndbinder; do

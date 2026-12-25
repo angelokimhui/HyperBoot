@@ -1,85 +1,88 @@
-# Full isolation plan: Lineage with its own system
+# Isolation design: LineageOS with its own system
 
-Goal: nothing Lineage does can change One UI. Today the guest shares One UI's
-binder service registry, property store and network stack, so its system_server
-talks directly to One UI's vold, keystore2, gatekeeper and Weaver HAL.
+Goal: nothing LineageOS does can change HyperOS. The guest shares the
+HyperOS kernel, vendor, and hardware HALs, but it gets its own binder
+registry, property store, security daemons, and `/data`.
 
 ## Target architecture
 
 ```
- One UI side (host)                         Lineage side (guest)
- ------------------                         --------------------
- /dev/binderfs/binder  (host registry)      <rootfs>/dev/binderfs  (NEW private binderfs mount)
- host servicemanager                        guest servicemanager / hwservicemanager / vndservicemanager
- vold, keystore2, gatekeeperd, Weaver  X    guest keystore2 (software), guest gatekeeperd (software),
-                                            NO Weaver, guest vold stub
- audio/camera/radio/codec HALs  <-------->  ol_binder_bridge (forwards an ALLOWLIST of services only)
- /dev/__properties__ (host props)      X    guest property area (own init in second stage)
- host net namespace                    X    guest net namespace + veth (or forwarded netd)
+ HyperOS side (host)                         LineageOS side (guest)
+ -------------------                         ----------------------
+ /dev/binderfs/binder  (host registry)       <private binderfs>  (new binderfs mount)
+ host servicemanager                         guest servicemanager (u:r:servicemanager:s0)
+ vold, keystore2, gatekeeperd, Weaver   X    guest keystore2/gatekeeperd/credstore (guest /data),
+                                             guest vold/netd/suspend/apexservice stubs
+ audio/camera/radio/codec HALs <-------->    hb_bridge (HAL allowlist + fd/binder translation)
+ /dev/__properties__ (host props)       X    guest property area served by propd
+ host /data                             X    persistent guestdata/ directory
+ host SurfaceFlinger/zygote             X    guest SurfaceFlinger/bootanimation/zygote
 ```
 
-`X` = no path between the two sides. The only connection is the bridge, and it
-only forwards hardware services on the allowlist. Security services are never on it.
+`X` means there is no path between the two sides. The only connection is the
+bridge, which mirrors hardware services only. Security and framework services
+stay on the host and are hidden from the guest.
 
-## Phases (each can be tested on its own)
+## Implementation in HyperBoot
 
-1. **Private binder registry.** Mount a new binderfs instance inside the
-   container (`mount -t binder binder <rootfs>/dev/binderfs`; Linux 5.0+
-   supports multiple instances), and start the guest's own servicemanager,
-   hwservicemanager and vndservicemanager on it before zygote.
-   *Check:* `service list` inside the container shows only guest services.
-2. **Guest security stack.** Start the GSI's keystore2 and gatekeeperd with a
-   software keymint/gatekeeper (AOSP `android.hardware.security.keymint-service`
-   default / `android.hardware.gatekeeper-service.software`), with no Weaver.
-   Lock state is in the guest's /data only.
-   *Check:* `HLOG_WEAVER_WRITE` and host `/data/misc/vold`, keystore and
-   gatekeeper are byte-identical before and after a session.
-3. **Binder bridge (`ol_binder_bridge`, native, aarch64).** For each allowlisted
-   service, get it from the host registry and register a forwarding stub in
-   the guest registry (raw transaction passthrough, including fd and binder
-   object translation). Start the allowlist with: audio HAL, audioserver,
-   cameraserver, media.player/Codec2, radio HALs (IRadio*), power, light,
-   sensors, composer/allocator (SurfaceFlinger), vibrator, health, usb.
-   *Check:* each service works in Lineage one at a time.
-4. **Own property area.** Run a small guest init stage that creates the guest's
-   own `/dev/__properties__` and `/data/property` in the container, so
-   `persist.*` and runtime props never reach One UI.
-5. **Own network namespace.** `unshare -n` plus a veth pair (or forward netd
-   through the bridge), which removes the host ip rule and bpf map edits.
-6. **Remove the save/restore guards** (lock_guard restore, launcher backup,
-   batterystats reset) once phases 1–5 make them unnecessary. Keep the
-   checksum checks as a regression test.
+1. **Private binder registry.** The session mounts a new binderfs instance at
+   `/data/local/tmp/hyperboot/binderfs`, bind-mounts it over
+   `/dev/binderfs/{binder,hwbinder,vndbinder}` inside the session namespace,
+   and starts the guest `servicemanager` on it.
+2. **HAL-only bridge (`hb_bridge`).** In `-hal` mode the bridge:
+   - hides host framework, app, and security services from the guest,
+   - mirrors host hardware/HAL services into the guest registry,
+   - answers `android.apex.IApexService` from the GSI's extracted APEX list,
+   - registers guest stub services for `vold`, `netd`, `suspend_control*`,
+     `apexservice`, and lock-screen security helpers,
+   - refuses destructive delete-all calls to Gatekeeper/KeyMint so guest
+     LockSettings cannot wipe host credentials.
+3. **Guest security stack.** The GSI's `keystore2`, `gatekeeperd`, and
+   `credstore` start inside the guest mount namespace, with their state under
+   guest `/data/misc`. `gatekeeperd` gets a `.coldboot` marker before start.
+4. **Private property area (`propd`).** `propd` creates the guest's own
+   `/dev/__properties__` and property socket, seeding values from the guest's
+   `build.prop` files and a filtered snapshot of host properties. `ctl.*` and
+   `sys.powerctl` requests are acknowledged and logged, never forwarded.
+5. **Persistent guest `/data`.** `/data/local/tmp/hyperboot/guestdata` is
+   bind-mounted over the GSI's `/data`. On first boot a skeleton is created
+   and SELinux-labeled as `system_data_file`; later sessions reuse it. HyperOS
+   `/data` is never mounted into the guest.
+6. **Mount namespace.** Guest processes run after `pivot_root` into the GSI
+   rootfs with `/proc/sysrq-trigger` hidden, private `/metadata`, bind-mounted
+   vendor/odm partitions, and tmpfs-backed `/mnt`, `/storage`, and
+   `/data_mirror` views.
+7. **Display handover.** HyperOS `zygote` and `surfaceflinger` are stopped and
+   suppressed while a session is active. The vendor display composer is
+   stopped and restarted without triggering HyperOS's SurfaceFlinger restart,
+   and guest `surfaceflinger`/`bootanimation` take over.
 
-## Findings (S26 Ultra, SM-S948U, One UI 8.5)
+## Device findings (Xiaomi 15, `dada`, HyperOS OS4.0.1.0 / Android 17)
 
-- **Phase 1 probe passed.** A second binderfs instance mounts; guest
-  servicemanager, hwservicemanager and vndservicemanager run on it and the
-  private registry starts empty. Log: `logs/isolation/probe.log`.
-- **The Lineage GSI has no software KeyMint or gatekeeper HAL.** It ships the
-  framework daemons (`keystore2`, `gatekeeperd`, `credstore`) and the
-  `libkeymint_fake_latest.so` library, but no HAL service binary. So phase 2
-  cannot run on its own, and the order changes:
-  - **KeyMint, secure clock, shared secret:** forward the host's TEE HALs
-    through the bridge. They hold no per-device state that guest calls change.
-    Key blobs live in the guest's own keystore2 database in the guest's
-    `/data`, so One UI's `/data/misc/keystore` is never written.
-  - **Gatekeeper:** forward the host HAL, with the guest's own `gatekeeperd`
-    keeping its handles in the guest's `/data/misc/gatekeeper`.
-  - **Weaver:** never forwarded. The guest gets a tiny stub `IWeaver` on its
-    private registry that fails `getConfig()`, so LockSettings treats Weaver
-    as unavailable instead of waiting for it (the 66 s watchdog deadlock).
-    Buildable with the NDK (`libbinder_ndk`).
-  - **vold:** the guest already runs its own `vold`; on the private registry
-    it stops replacing One UI's `vold` registration.
-- Revised order: **phase 3 (bridge) first**, then phase 2 is just "start the
-  guest's keystore2/gatekeeperd/vold plus the Weaver stub on the private
-  registry".
+- A second binderfs instance mounts successfully and the guest
+  `servicemanager` starts in `u:r:servicemanager:s0`.
+- The GSI has no software KeyMint/Gatekeeper HAL, so guest `keystore2` and
+  `gatekeeperd` rely on stubs/forwarding from `hb_bridge` while keeping their
+  databases in guest `/data`. Guest `gatekeeperd` needs a `.coldboot` marker.
+- `propd` serves the guest property area (~1900 properties seeded); `ctl.*`
+  and power requests never reach HyperOS init.
+- The GSI's `vold` is replaced by a guest stub; `installd`, `artd`, `idmap2d`,
+  and `storaged` run inside the guest namespace.
+- `derive_classpath` needs preview override flags when the GSI's
+  `ro.build.version.codename` is not `REL` (Android 17 preview GSIs).
+- Stopping/starting the vendor composer with `ctl.stop`/`ctl.start` avoids
+  its `onrestart` trigger reviving HyperOS SurfaceFlinger during handover.
+- Guest SurfaceFlinger, zygote, and `system_server` start successfully with
+  the HyperBoot session scripts; the deadman watchdog reboots to HyperOS if
+  the guest does not become ready.
 
-## Risks
+## Risks and limits
 
-- Phase 3 is the core of the work: the bridge has to translate binder objects
-  and fds correctly for every forwarded interface, and some vendor HALs keep
-  per-client state.
+- The bridge translates binder objects and file descriptors for the mirrored
+  HAL interfaces; all calls arrive with the bridge's root identity.
 - Hardware that allows only one client (display, fingerprint, modem) still
-  needs a handover, as the scripts already do for wificond.
-- Each phase must be tested on a device; none of it can be checked from a PC.
+  relies on the handover sequence in the session scripts.
+- Returning to HyperOS tears down guest processes and restarts HyperOS
+  `zygote`/`surfaceflinger`. If that fails, HyperBoot reboots the device.
+- Every script change must be tested on a real device; none of the isolation
+  guarantees can be verified from a PC.

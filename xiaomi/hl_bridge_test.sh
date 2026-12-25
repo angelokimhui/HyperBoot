@@ -1,18 +1,18 @@
 #!/system/bin/sh
 # Bridge test while HyperOS keeps running: private binderfs + second
-# servicemanager + ol_bridge, all inside a private mount namespace.
-# Needs ol_bridge next to this script.
+# servicemanager + hb_bridge, all inside a private mount namespace.
+# Needs hb_bridge next to this script.
 # Run: su -c sh /sdcard/Download/hl_bridge_test.sh
 OUT=/sdcard/Download/hl_bridge_test.txt
 BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
-SRC=/sdcard/Download/ol_bridge
+SRC=/sdcard/Download/hb_bridge
 [ "$(id -u)" = 0 ] || { echo "Run as root: su -c sh $0"; exit 1; }
 [ -x "$BB" ] || { echo "Missing $BB"; exit 1; }
 { [ "$(getprop ro.product.device 2>/dev/null)" = dada ] && [ -n "$(getprop ro.mi.os.version.name 2>/dev/null)$(getprop ro.miui.ui.version.name 2>/dev/null)$(getprop ro.mi.os.version.code 2>/dev/null)" ]; } || { echo "Refusing: this test is for Xiaomi 15 (dada) running HyperOS only"; exit 1; }
 if [ "$1" != "--inside" ]; then
-    [ -f $SRC ] || { echo "Put ol_bridge in Download first"; exit 1; }
-    mkdir -p $W && cp $SRC $W/ol_bridge && chmod 755 $W/ol_bridge || exit 1
+    [ -f $SRC ] || { echo "Put hb_bridge in Download first"; exit 1; }
+    mkdir -p $W && cp $SRC $W/hb_bridge && chmod 755 $W/hb_bridge || exit 1
     echo "Testing (under a minute)..."
     "$BB" unshare -m --propagation private "$BB" sh "$0" --inside > "$OUT" 2>&1
     grep -E "^(RESULT|private)" "$OUT"
@@ -34,7 +34,7 @@ mkdir -p $P
 rm -f $W/bridge_ready
 mount -t binder binder $P || { echo "RESULT: binderfs failed"; exit 1; }
 chmod 666 $P/binder $P/hwbinder $P/vndbinder
-$W/ol_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
+$W/hb_bridge /dev/binderfs/binder $P/binder $W/bridge_ready -v > $W/bridge.log 2>&1 &
 BR=$!
 sleep 0.5
 for d in binder hwbinder vndbinder; do
@@ -59,5 +59,5 @@ timeout 5 service call android.hardware.weaver.IWeaver/default 1 2>&1 | head -n 
 echo "=== bridge log ==="
 grep -vE "host->guest [^ ]+ \(stability" $W/bridge.log | head -n 80
 echo "=== servicemanager log ==="; tail -n 15 $W/sm.log
-echo "=== denials ==="; dmesg | grep -E "avc:.*(servicemanager|ol_bridge|binder)" | tail -n 15
+echo "=== denials ==="; dmesg | grep -E "avc:.*(servicemanager|hb_bridge|binder)" | tail -n 15
 echo "RESULT: bridge ready=$ready"
