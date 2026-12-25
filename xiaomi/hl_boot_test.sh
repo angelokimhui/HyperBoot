@@ -5,6 +5,8 @@
 # SurfaceFlinger, then starts guest zygote to fork system_server past
 # DisplayManagerService. Restarts HyperOS afterwards (deadman reboot after 4m).
 #   su -c sh /sdcard/Download/hl_boot_test.sh dry   (changes nothing)
+#   su -c sh /sdcard/Download/hl_boot_test.sh daemons (installd/aconfigd only,
+#       HyperOS UI stays up)
 #   su -c sh /sdcard/Download/hl_boot_test.sh go
 BB=/data/adb/ksu/bin/busybox
 W=/data/local/tmp/hl_a17
@@ -32,7 +34,7 @@ check_target() {
 }
 
 case "$1" in
-dry|go)
+dry|daemons|go)
     check_target
     # Run from /data: /sdcard disappears when the HyperOS framework stops.
     [ -f $SRC ] && [ -f $ZSRC ] && [ -f $PSRC ] && [ -f $W/system.img ] || {
@@ -47,11 +49,11 @@ dry|go)
     cp $PSRC $W/propd && chmod 755 $W/propd || exit 1
     cp "$0" $W/boot_test.sh && chmod 755 $W/boot_test.sh || exit 1
     rm -f $LOG
-    if [ "$1" = dry ]; then
-        echo "Target: Xiaomi 15 ($device), HyperOS $hyper. Dry run (no UI stop)..."
-        "$BB" unshare -m --propagation private "$BB" sh $W/boot_test.sh --inside dry > $LOG 2>&1
+    if [ "$1" != go ]; then
+        echo "Target: Xiaomi 15 ($device), HyperOS $hyper. $1 run (no UI stop)..."
+        "$BB" unshare -m --propagation private "$BB" sh $W/boot_test.sh --inside "$1" > $LOG 2>&1
         cp $LOG $OUT
-        grep -E "^(RESULT|FAIL|propd|guest|composer|derive_classpath)" $OUT
+        grep -E "^(RESULT|FAIL|propd|guest|composer|derive_classpath|installd)" $OUT
         echo "Saved: $OUT"
     else
         echo "Target: Xiaomi 15 ($device), HyperOS $hyper. Starting handover test."
@@ -85,7 +87,7 @@ dry|go)
     exit 0
     ;;
 --inside) MODE=$2 ;;
-*) echo "Usage: su -c sh $0 dry|go"; exit 1 ;;
+*) echo "Usage: su -c sh $0 dry|daemons|go"; exit 1 ;;
 esac
 
 BR= SM= SF= AN= ZY= SS= KS= GK= CS= PD= HOLD= STOPPED=
@@ -214,6 +216,7 @@ fi
 # 2. Stop HyperOS's UI and restart vendor display composer cleanly (stop/start).
 since=$(date "+%m-%d %H:%M:%S.000")
 host_ss=$(pidof system_server 2>/dev/null)
+if [ "$MODE" = go ]; then
 echo hl_test > /sys/power/wake_lock
 STOPPED=1
 for s in zygote surfaceflinger; do setprop ctl.stop $s; done
@@ -241,6 +244,7 @@ while [ $i -lt 20 ] && pidof surfaceflinger >/dev/null; do
     i=$((i + 1)); sleep 0.1
 done
 echo "$(date +%T) HyperOS UI stopped"
+fi
 
 # 3. Private binder registry + HAL-only bridge + apexservice.
 # Bind /dev into $R AFTER replacing /dev/binderfs/*, because this namespace is
@@ -293,6 +297,7 @@ done < $R/data/classpath
 [ -n "$BOOTCLASSPATH" ] || die "empty BOOTCLASSPATH"
 
 # 5. Guest security daemons.
+if [ "$MODE" = go ]; then
 "$BB" chroot $R /system/bin/keystore2 /data/misc/keystore > $W/keystore2.log 2>&1 &
 KS=$!
 sleep 2
@@ -319,6 +324,7 @@ else
 fi
 "$BB" chroot $R /system/bin/bootanimation > $W/anim.log 2>&1 &
 AN=$!
+fi
 
 # 7. Guest zygote + system_server inside pivoted namespace with OneOS mounts.
 PUT=
@@ -356,16 +362,35 @@ done
     echo '/system/bin/chmod -R 775 /metadata/aconfig'
     echo '/system/bin/timeout 30 /system/bin/aconfigd-system platform-init > /data/aconfigd.log 2>&1; echo "exit $?" >> /data/aconfigd.log'
     echo '/system/bin/chown -R 1000:1000 /metadata/aconfig/flags /metadata/aconfig/maps /metadata/aconfig/boot'
-    echo '/system/bin/installd > /data/installd.log 2>&1 &'
+    echo '(/system/bin/installd > /data/installd.log 2>&1; echo "exit $?" >> /data/installd.log) &'
     echo '/system/bin/idmap2d > /data/idmap2d.log 2>&1 &'
-    echo '/data/zygote_exec &'
-    echo 'echo $! > /data/zygote.pid'
+    if [ "$MODE" = go ]; then
+        echo '/data/zygote_exec &'
+        echo 'echo $! > /data/zygote.pid'
+    fi
     echo 'wait'
 } > "$R/data/zygote_launch.sh"
 chmod 755 "$R/data/zygote_launch.sh"
 rm -f $R/data/zygote.pid $W/zygote_logcat.txt $W/system_logcat.txt
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
+daemon_logs() {
+    echo "=== aconfigd / installd / idmap2d ==="
+    for f in aconfigd installd idmap2d; do echo "-- $f"; tail -n 8 $R/data/$f.log 2>/dev/null; done
+    echo "-- logcat"
+    timeout 10 logcat -d -b main,system,crash -T "$since" 2>/dev/null | grep -iE "installd|aconfig|CANNOT LINK|Fatal signal" | grep -vE "Installer|PackageManager|PlatformAconfig|FeatureFlags" | tail -n 60
+    echo "-- denials"
+    dmesg | grep -E "avc:.*(installd|aconfig)" | tail -n 10
+}
+if [ "$MODE" = daemons ]; then
+    sleep 20
+    for s in installd idmap2d; do
+        echo "$s service: $(timeout 3 service check $s 2>&1 | tail -n 1)"
+    done
+    daemon_logs
+    echo "RESULT: daemons run done"
+    exit 0
+fi
 i=0
 while [ $i -lt 90 ] && kill -0 $ZY 2>/dev/null; do
     sleep 1; i=$((i + 1))
@@ -410,8 +435,7 @@ echo "=== bridge ==="; grep -E "HAL-only|apex|guest stub|sync:|REFUSED|fail|died
 echo "=== properties ==="; tail -n 15 $W/propd.log
 echo "=== zygote stderr ==="; tail -n 20 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
 echo "=== zygote tail ==="; tail -n 60 $W/zygote_logcat.txt 2>/dev/null
-echo "=== aconfigd / installd / idmap2d ==="
-for f in aconfigd installd idmap2d; do echo "-- $f"; tail -n 8 $R/data/$f.log 2>/dev/null; done
+daemon_logs
 echo "=== still waiting on ==="
 grep -oE "Waited one second for [^ ]+|Waiting for service '[^']+'|[A-Za-z_]+ not found; trying again" $W/system_logcat.txt 2>/dev/null | sort | uniq -c
 echo "=== system_server logcat ==="; tail -n 200 $W/system_logcat.txt 2>/dev/null
