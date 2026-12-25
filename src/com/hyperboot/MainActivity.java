@@ -708,18 +708,15 @@ public class MainActivity extends Activity {
                 try {
                     StringBuilder sync = new StringBuilder();
                     sync.append("mkdir -p ").append(STAGE_DIR).append(" && chmod 755 ").append(STAGE_DIR);
+                    // STAGE_DIR is the source of truth: the bundled copies only fill
+                    // in missing files, so newer scripts and helpers there are kept.
                     for (String asset : STAGE_ASSETS) {
                         File src = new File(filesDir, asset);
-                        sync.append(" && cp -f '").append(src.getAbsolutePath()).append("' '")
-                                .append(STAGE_DIR).append("/").append(asset).append("'");
+                        String dst = STAGE_DIR + "/" + asset;
+                        sync.append(" && { [ -f '").append(dst).append("' ] || cp '")
+                                .append(src.getAbsolutePath()).append("' '").append(dst).append("'; }")
+                                .append(" && chmod 755 '").append(dst).append("'");
                     }
-                    sync.append(" && chmod 755 '").append(STAGE_DIR).append("/hb_switch.sh' '")
-                            .append(STAGE_DIR).append("/hb_return.sh' '")
-                            .append(STAGE_DIR).append("/hb_env.sh' '")
-                            .append(STAGE_DIR).append("/hb_bridge' '")
-                            .append(STAGE_DIR).append("/zygote_exec' '")
-                            .append(STAGE_DIR).append("/propd' '")
-                            .append(STAGE_DIR).append("/7zz'");
                     Runtime.getRuntime().exec(new String[]{suBinary, "-c", sync.toString()}).waitFor();
                 } catch (Exception ignored) {}
             }

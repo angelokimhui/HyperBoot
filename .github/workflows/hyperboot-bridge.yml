@@ -2,7 +2,7 @@ name: Build HyperBoot native helpers
 on:
   push:
     branches: [main]
-    paths: ['native/**', 'devapp/**', 'assets/hb_*.sh', '.github/workflows/hyperboot-bridge.yml']
+    paths: ['native/**', 'devapp/**', 'assets/hb_*.sh', 'src/**', 'res/**', 'AndroidManifest.xml', 'build_apk.sh', '.github/workflows/hyperboot-bridge.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -32,6 +32,9 @@ jobs:
           path: keystore/dev.keystore
           key: hyperboot-dev-keystore
       - run: bash devapp/build.sh
+      - run: |
+          export BUILD_TOOLS_VERSION=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          KEYSTORE=keystore/dev.keystore KEY_ALIAS=dev bash build_apk.sh
       - name: Publish the "dev" release the app updates from
         if: github.ref == 'refs/heads/main'
         env:
@@ -43,7 +46,7 @@ jobs:
           cd ../dist
           sha256sum * > SHA256SUMS
           echo "$(git -C .. rev-parse --short HEAD)" > VERSION
-          cp ../out/HyperBootDev.apk .
+          cp ../out/HyperBootDev.apk ../out/HyperBoot.apk .
           gh release view dev >/dev/null 2>&1 ||
             gh release create dev --prerelease --title "Development build" --notes "Rolling build for HyperBoot Dev." --target "$GITHUB_SHA"
           gh release upload dev * --clobber
