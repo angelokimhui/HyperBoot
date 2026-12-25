@@ -174,6 +174,7 @@ mkdir -p $R/data/dalvik-cache/arm64 $R/data/system/users/0 \
     $R/data/misc/surfaceflinger $R/data/misc/installd $R/data/misc/profman \
     $R/data/media/obb $R/data/app-private $R/data/app-ephemeral $R/data/app-asec \
     $R/data/app-staging $R/data/app-lib \
+    $R/data/misc_ce/0/storaged $R/data/misc_de/0/storaged $R/data/misc/storaged \
     $R/data/anr $R/data/app $R/data/data $R/data/local/tmp \
     $R/data/media/0/Android $R/data/media/0/Download \
     $R/data/resource-cache $R/data/rollback $R/data/incremental
@@ -366,6 +367,8 @@ done
     echo '/system/bin/chown -R 1000:1000 /metadata/aconfig/flags /metadata/aconfig/maps /metadata/aconfig/boot'
     echo '(/system/bin/installd > /data/installd.log 2>&1; echo "exit $?" >> /data/installd.log) &'
     echo '/system/bin/idmap2d > /data/idmap2d.log 2>&1 &'
+    echo '(/apex/com.android.art/bin/artd > /data/artd.log 2>&1; echo "exit $?" >> /data/artd.log) &'
+    echo '(/system/bin/storaged > /data/storaged.log 2>&1; echo "exit $?" >> /data/storaged.log) &'
     if [ "$MODE" = go ]; then
         echo '/data/zygote_exec &'
         echo 'echo $! > /data/zygote.pid'
@@ -377,16 +380,16 @@ rm -f $R/data/zygote.pid $W/zygote_logcat.txt $W/system_logcat.txt
 "$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 daemon_logs() {
-    echo "=== aconfigd / installd / idmap2d ==="
-    for f in aconfigd installd idmap2d; do echo "-- $f"; tail -n 8 $R/data/$f.log 2>/dev/null; done
+    echo "=== guest daemons ==="
+    for f in aconfigd installd idmap2d artd storaged; do echo "-- $f"; tail -n 8 $R/data/$f.log 2>/dev/null; done
     echo "-- logcat"
-    timeout 10 logcat -d -b main,system,crash -T "$since" 2>/dev/null | grep -iE "installd|aconfig|CANNOT LINK|Fatal signal" | grep -vE "Installer|PackageManager|PlatformAconfig|FeatureFlags" | tail -n 60
+    timeout 10 logcat -d -b main,system,crash -T "$since" 2>/dev/null | grep -iE "installd|aconfig|artd|storaged|CANNOT LINK|Fatal signal" | grep -vE "Installer|PackageManager|PlatformAconfig|FeatureFlags|not found; trying|Waited one second|MiStc" | tail -n 60
     echo "-- denials"
-    dmesg | grep -E "avc:.*(installd|aconfig)" | tail -n 10
+    dmesg | grep -E "avc:.*(installd|aconfig|artd|storaged)" | tail -n 10
 }
 if [ "$MODE" = daemons ]; then
     sleep 20
-    for s in installd idmap; do
+    for s in installd idmap artd storaged; do
         echo "$s service: $(timeout 3 service check $s 2>&1 | tail -n 1)"
     done
     daemon_logs
@@ -410,9 +413,9 @@ fi
 if [ -n "$SS" ]; then
     echo "guest system_server: forked (pid $SS)"
     if kill -0 $SS 2>/dev/null; then
-        sleep 60
+        sleep 90
         if kill -0 $SS 2>/dev/null; then
-            echo "guest system_server: running after 60s"
+            echo "guest system_server: running after 90s"
         else
             echo "guest system_server: exited"
         fi
@@ -436,11 +439,16 @@ restore
 echo "=== bridge ==="; grep -E "HAL-only|apex|guest stub|sync:|REFUSED|fail|died" $W/bridge.log | tail -n 15
 echo "=== properties ==="; tail -n 15 $W/propd.log
 echo "=== zygote stderr ==="; tail -n 20 $R/data/zygote_stderr.log 2>/dev/null; tail -n 20 $W/zygote.log 2>/dev/null
-echo "=== zygote tail ==="; tail -n 60 $W/zygote_logcat.txt 2>/dev/null
+echo "=== zygote tail ==="; tail -n 8 $W/zygote_logcat.txt 2>/dev/null
 daemon_logs
 echo "=== still waiting on ==="
 grep -oE "Waited one second for [^ ]+|Waiting for service '[^']+'|[A-Za-z_]+ not found; trying again" $W/system_logcat.txt 2>/dev/null | sort | uniq -c
-echo "=== system_server logcat ==="; tail -n 200 $W/system_logcat.txt 2>/dev/null
+echo "=== boot stages reached ==="
+grep -E "SystemServerTiming: Start|Starting phase" $W/system_logcat.txt 2>/dev/null | tail -n 20
+echo "=== system_server main thread, last lines ==="
+awk -v p="$SS" '$3==p && $4==p' $W/system_logcat.txt 2>/dev/null | tail -n 30 | cut -c1-400
+echo "=== system_server logcat (repeats removed) ==="
+grep -vE "lowmemorykiller|lmkd|Connection failed: java.io.IOException|Camera|storaged not found|Waited one second" $W/system_logcat.txt 2>/dev/null | tail -n 80 | cut -c1-400
 echo "=== surfaceflinger logcat ==="
-cat $W/sf_logcat.txt 2>/dev/null
+grep -v AdrenoVK $W/sf_logcat.txt 2>/dev/null | tail -n 12
 [ -n "$SS" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SS " | tail -n 20; }
