@@ -135,6 +135,8 @@ mkdir -p $R/data/dalvik-cache/arm64 $R/data/system/users/0 \
     $R/data/misc/keystore $R/data/misc/gatekeeper $R/data/misc/credstore \
     $R/data/misc/bluedroid $R/data/misc/bluetooth \
     $R/data/anr $R/data/app $R/data/data $R/data/local/tmp \
+    $R/data/media/0/Android $R/data/media/0/Download \
+    $R/data/misc/surfaceflinger \
     $R/data/resource-cache $R/data/rollback $R/data/incremental
 touch $R/data/misc/gatekeeper/.coldboot
 cp $W/zygote_exec $R/data/zygote_exec && chmod 755 $R/data/zygote_exec || die "missing zygote_exec"
@@ -142,15 +144,20 @@ cp $W/zygote_exec $R/data/zygote_exec && chmod 755 $R/data/zygote_exec || die "m
 chmod 0771 $R/data
 chmod -R 777 $R/data/user $R/data/user_de $R/data/misc $R/data/misc_de $R/data/misc_ce \
     $R/data/system $R/data/system_de $R/data/system_ce $R/data/anr $R/data/data \
-    $R/data/local/tmp $R/data/app $R/data/resource-cache 2>/dev/null || true
+    $R/data/local/tmp $R/data/app $R/data/media $R/data/resource-cache 2>/dev/null || true
 chown -R 1000:1000 $R/data/system $R/data/system_de $R/data/system_ce \
     $R/data/user $R/data/user_de $R/data/misc $R/data/misc_de $R/data/misc_ce 2>/dev/null || true
+chown -R 1023:1023 $R/data/media 2>/dev/null || true
+chown 1000:1000 $R/data/misc/surfaceflinger 2>/dev/null || true
+chmod 0700 $R/data/misc/surfaceflinger 2>/dev/null || true
 
 mount --rbind /dev $R/dev
 # Hide HyperOS sockets (including property_service) from the guest; keep logging.
 mount -t tmpfs tmpfs $R/dev/socket
 touch $R/dev/socket/logdw && mount --bind /dev/socket/logdw $R/dev/socket/logdw
 mount --bind /proc $R/proc
+# Keep guest watchdog from triggering host kernel sysrq-c.
+mount --bind /dev/null $R/proc/sysrq-trigger 2>/dev/null || die "could not hide /proc/sysrq-trigger"
 mount --bind /sys $R/sys
 mount --rbind /linkerconfig $R/linkerconfig
 for d in vendor odm vendor_dlkm; do [ -d /$d ] && mount --bind /$d $R/$d; done
@@ -171,7 +178,16 @@ export ANDROID_TZDATA_ROOT=/apex/com.android.tzdata
 # The shell has HyperOS's classpaths. Replace them with the guest's own.
 unset BOOTCLASSPATH DEX2OATBOOTCLASSPATH SYSTEMSERVERCLASSPATH STANDALONE_SYSTEMSERVER_JARS
 unset ANDROID_SOCKET_zygote ANDROID_SOCKET_usap_pool_primary
-"$BB" chroot $R /apex/com.android.sdkext/bin/derive_classpath /data/classpath || die "derive_classpath failed"
+DERIVE_ARGS=""
+DV_CODE=$(sed -n 's/^ro.build.version.codename=//p' $R/system/build.prop 2>/dev/null | tail -n 1)
+DV_SDK=$(sed -n 's/^ro.build.version.sdk=//p' $R/system/build.prop 2>/dev/null | tail -n 1)
+DV_KNOWN=$(sed -n 's/^ro.build.version.known_codenames=//p' $R/system/build.prop 2>/dev/null | tail -n 1)
+if [ -n "$DV_CODE" ] && [ "$DV_CODE" != REL ] && [ -n "$DV_SDK" ] && [ -n "$DV_KNOWN" ]; then
+    DERIVE_ARGS="--override-device-sdk-version=$DV_SDK --override-device-codename=$DV_CODE --override-device-known-codenames=$DV_KNOWN"
+    echo "derive_classpath: preview image overrides (SDK $DV_SDK, codename $DV_CODE)"
+fi
+# shellcheck disable=SC2086
+"$BB" chroot $R /apex/com.android.sdkext/bin/derive_classpath $DERIVE_ARGS /data/classpath || die "derive_classpath failed"
 # Lines are "export NAME value" (init's syntax, not shell syntax).
 while read -r cmd name value; do
     [ "$cmd" = export ] && export "$name=$value"
@@ -223,15 +239,38 @@ done
 {
     echo '#!/system/bin/sh'
     echo "/system/bin/umount -l /$PUT 2>/dev/null || /system/bin/toybox umount -l /$PUT 2>/dev/null"
+    echo "if awk '\$5 ~ \"^/$PUT(/|\$)\"' /proc/self/mountinfo | grep -q .; then"
+    echo "    echo 'FATAL: host mounts still under /$PUT'; exit 1"
+    echo "fi"
+    echo "# Rebuild guest /mnt views with shared/rslave propagation like init does."
     echo "/system/bin/mount -t tmpfs tmpfs /mnt 2>/dev/null || /system/bin/toybox mount -t tmpfs tmpfs /mnt 2>/dev/null"
-    echo '/system/bin/mkdir -p /mnt/user'
+    echo '/system/bin/mount --make-shared /mnt 2>/dev/null || /system/bin/toybox mount --make-shared /mnt 2>/dev/null || true'
+    echo '/system/bin/mkdir -p /mnt/user/0 /mnt/installer /mnt/androidwritable'
+    echo 'for v in installer androidwritable; do'
+    echo '    /system/bin/mount --rbind /mnt/user /mnt/$v 2>/dev/null || /system/bin/toybox mount --rbind /mnt/user /mnt/$v 2>/dev/null || true'
+    echo '    /system/bin/mount --make-rslave /mnt/$v 2>/dev/null || /system/bin/toybox mount --make-rslave /mnt/$v 2>/dev/null || true'
+    echo 'done'
+    echo "# Set up /data_mirror and /data/data binds for zygote isolation."
+    echo '/system/bin/mount --bind /data/user/0 /data/data 2>/dev/null || /system/bin/toybox mount --bind /data/user/0 /data/data 2>/dev/null || true'
+    echo '/system/bin/mount -t tmpfs tmpfs /data_mirror 2>/dev/null || /system/bin/toybox mount -t tmpfs tmpfs /data_mirror 2>/dev/null || true'
+    echo '/system/bin/mkdir -p /data_mirror/data_de/null/0 /data_mirror/data_ce/null/0 /data_mirror/cur_profiles /data_mirror/ref_profiles'
+    echo '/system/bin/chmod -R 777 /data_mirror 2>/dev/null || true'
+    echo '/system/bin/mount --bind /data/user_de/0 /data_mirror/data_de/null/0 2>/dev/null || /system/bin/toybox mount --bind /data/user_de/0 /data_mirror/data_de/null/0 2>/dev/null || true'
+    echo '/system/bin/mount --bind /data/user/0 /data_mirror/data_ce/null/0 2>/dev/null || /system/bin/toybox mount --bind /data/user/0 /data_mirror/data_ce/null/0 2>/dev/null || true'
+    echo '/system/bin/mount --bind /data/misc/profiles/cur /data_mirror/cur_profiles 2>/dev/null || /system/bin/toybox mount --bind /data/misc/profiles/cur /data_mirror/cur_profiles 2>/dev/null || true'
+    echo '/system/bin/mount --bind /data/misc/profiles/ref /data_mirror/ref_profiles 2>/dev/null || /system/bin/toybox mount --bind /data/misc/profiles/ref /data_mirror/ref_profiles 2>/dev/null || true'
+    echo "# Guest emulated storage views."
+    echo '/system/bin/mount -t tmpfs tmpfs /storage 2>/dev/null || /system/bin/toybox mount -t tmpfs tmpfs /storage 2>/dev/null || true'
+    echo '/system/bin/mkdir -p /storage/emulated/0 /mnt/user/0/emulated'
+    echo '/system/bin/mount --bind /data/media/0 /storage/emulated/0 2>/dev/null || /system/bin/toybox mount --bind /data/media/0 /storage/emulated/0 2>/dev/null || true'
+    echo '/system/bin/mount --bind /data/media/0 /mnt/user/0/emulated 2>/dev/null || /system/bin/toybox mount --bind /data/media/0 /mnt/user/0/emulated 2>/dev/null || true'
     echo '/data/zygote_exec &'
     echo 'echo $! > /data/zygote.pid'
     echo 'wait'
 } > "$R/data/zygote_launch.sh"
 chmod 755 "$R/data/zygote_launch.sh"
 rm -f $R/data/zygote.pid
-"$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' pivot_root . '$PUT' || exit 1; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
+"$BB" unshare -m --propagation private "$BB" sh -c "cd '$R' || exit 1; '$BB' mount --make-rprivate /; if ! '$BB' pivot_root . '$PUT'; then '$BB' mount --bind . . && '$BB' pivot_root . '$PUT' || exit 1; fi; exec /system/bin/sh /data/zygote_launch.sh" > $W/zygote.log 2>&1 &
 ZY=$!
 i=0
 while [ $i -lt 90 ] && kill -0 $ZY 2>/dev/null; do
