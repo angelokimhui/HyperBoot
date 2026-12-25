@@ -155,7 +155,11 @@ dry|go|return|status)
     if [ "$host_ok" = 1 ]; then
         echo "RESULT: HyperOS restored"
         sleep 8
-        if [ -d /sdcard/Download ]; then cp -f "$HB_LOG" "$HB_OUT" 2>/dev/null; fi
+        if [ -d /sdcard/Download ]; then
+            cp -f "$HB_LOG" "$HB_OUT" 2>/dev/null
+            cat "$HB_W/full_logcat.txt.2" "$HB_W/full_logcat.txt.1" "$HB_W/full_logcat.txt" 2>/dev/null |
+                "$BB" gzip > /sdcard/Download/hyperboot_logcat.txt.gz
+        fi
         exit 0
     fi
     echo "RESULT: HyperOS did not restart; rebooting"
@@ -175,11 +179,11 @@ dry|go|return|status)
     ;;
 esac
 
-BR= SM= SF= AN= ZY= SS= KS= GK= CS= PD= HOLD= STOPPED= KW_PIDS= ZW=
+BR= SM= SF= AN= ZY= SS= KS= GK= CS= PD= HOLD= STOPPED= KW_PIDS= ZW= LC=
 killtree() { hb_kill_tree "$1"; }
 record_pids() {
     : > "$HB_PIDS"
-    for p in $ZY $SS $SF $AN $KS $GK $CS $PD $SM $BR; do
+    for p in $ZY $SS $SF $AN $KS $GK $CS $PD $SM $BR $LC; do
         case "$p" in ''|*[!0-9]*) continue ;; esac
         echo "$p" >> "$HB_PIDS"
     done
@@ -187,6 +191,8 @@ record_pids() {
 restore() {
     for p in $KW_PIDS; do killtree "$p"; done
     KW_PIDS=
+    [ -n "$LC" ] && kill "$LC" 2>/dev/null
+    LC=
     [ -n "$ZW" ] && kill "$ZW" 2>/dev/null
     ZW=
     [ -n "$ZY" ] && killtree "$ZY"
@@ -404,6 +410,12 @@ start_key_watch() {
     echo "volume-key return watcher: $n input device(s)"
 }
 start_key_watch
+
+# Stream every process's log to a file (all buffers, capped at about 48 MB), so
+# app crashes and hangs are kept even after logd's own buffer rotates.
+rm -f "$HB_W"/full_logcat.txt*
+logcat -b all -T "$since" -f "$HB_W/full_logcat.txt" -r 16384 -n 2 >/dev/null 2>&1 &
+LC=$!
 
 # 4. Private binder registry, HAL-only bridge and guest property service.
 rm -f "$HB_RUN/bridge_ready"
