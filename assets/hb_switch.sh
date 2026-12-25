@@ -155,11 +155,11 @@ dry|go|return|status)
     if [ "$host_ok" = 1 ]; then
         echo "RESULT: HyperOS restored"
         sleep 8
-        if [ -d /sdcard/Download ]; then
-            cp -f "$HB_LOG" "$HB_OUT" 2>/dev/null
-            cat "$HB_W/full_logcat.txt.2" "$HB_W/full_logcat.txt.1" "$HB_W/full_logcat.txt" 2>/dev/null |
-                "$BB" gzip > /sdcard/Download/hyperboot_logcat.txt.gz
-        fi
+        # Shared storage comes back some time after the UI; wait until it is writable.
+        i=0
+        while [ $i -lt 60 ] && ! cp -f "$HB_LOG" "$HB_OUT" 2>/dev/null; do sleep 2; i=$((i+1)); done
+        cat "$HB_W/full_logcat.txt.2" "$HB_W/full_logcat.txt.1" "$HB_W/full_logcat.txt" 2>/dev/null |
+            "$BB" gzip > /sdcard/Download/hyperboot_logcat.txt.gz
         exit 0
     fi
     echo "RESULT: HyperOS did not restart; rebooting"
