@@ -46,7 +46,7 @@ jobs:
         run: |
           mkdir dist
           cd assets
-          cp hb_env.sh hb_switch.sh hb_return.sh hb_bridge zygote_exec propd hb_hang_kick hb_return_chord 7zz ../dist/
+          cp hb_env.sh hb_switch.sh hb_return.sh hb_bridge zygote_exec propd hb_hang_kick hb_return_chord hb_bpfuid 7zz ../dist/
           cd ../dist
           sha256sum * > SHA256SUMS
           echo "$(git -C .. rev-parse --short HEAD)" > VERSION

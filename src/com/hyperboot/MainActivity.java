@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
     private static final String[] STAGE_ASSETS = {
         "hb_env.sh", "hb_switch.sh", "hb_return.sh",
         "hb_bridge", "zygote_exec", "propd", "7zz",
-        "hb_hang_kick", "hb_return_chord"
+        "hb_hang_kick", "hb_return_chord", "hb_bpfuid"
     };
 
     @Override

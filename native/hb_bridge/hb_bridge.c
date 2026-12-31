@@ -604,6 +604,13 @@ static void stub_reply(int ctx, node_t *nd, struct binder_transaction_data *tr) 
         // null handles). Audio is not used before the launcher is up.
         for (int i = 0; i < 1024; i++) pb_i32(&p, 0);
         send_reply(ctx, &p, 0, 0);
+    } else if (!strcmp(nd->stub, "android.media.IMediaPlayerService")) {
+        // Without media.player, MediaPlayer's ServiceManager lookup blocks its
+        // caller forever (SetupWizard's WelcomeActivity never draws). Return a
+        // null IMediaPlayer from create(): the native client short-circuits on
+        // doSetRetransmitEndpoint(NULL) and callers handle the failed playback.
+        pb_i32(&p, 0);
+        send_reply(ctx, &p, 0, 0);
     } else if (nd->answers) {
         pb_i32(&p, nd->answer);
         send_reply(ctx, &p, 0, 0);
@@ -1279,6 +1286,8 @@ int main(int argc, char **argv) {
             // AudioSystem call wait 5s for ServiceManager, tripping Watchdog.
             {"media.audio_policy", "android.media.IAudioPolicyService"},
             {"media.audio_flinger", "android.media.IAudioFlingerService"},
+            // MediaPlayer blocks forever in ServiceManager when this is absent.
+            {"media.player", "android.media.IMediaPlayerService"},
         };
         for (size_t i = 0; i < sizeof LOCAL / sizeof *LOCAL; i++) {
             int ex = sm_add(GUEST, LOCAL[i].name, make_stub(LOCAL[i].iface), 0x0c);

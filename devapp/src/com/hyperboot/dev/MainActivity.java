@@ -37,7 +37,8 @@ public class MainActivity extends Activity {
     private static final String DIR = "/data/local/tmp/hyperboot";
     private static final String[] FILES = {
             "hb_env.sh", "hb_switch.sh", "hb_return.sh",
-            "hb_bridge", "zygote_exec", "propd", "7zz"
+            "hb_bridge", "zygote_exec", "propd", "7zz",
+            "hb_hang_kick", "hb_return_chord", "hb_bpfuid"
     };
     private static final String[][] LOGS = {
             {"Session", "cat " + DIR + "/hyperboot.log"},

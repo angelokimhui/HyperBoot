@@ -30,4 +30,7 @@ SYSROOT="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot"
 "$CC" --target=aarch64-linux-android34 --sysroot="$SYSROOT" -static -O2 -Wall -Wextra \
     -o "$PROJECT_DIR/assets/hb_return_chord" "$PROJECT_DIR/native/hb_return_chord.c"
 "$BIN/llvm-strip" "$PROJECT_DIR/assets/hb_return_chord" 2>/dev/null || true
-echo "Built assets/hb_bridge, assets/zygote_exec, assets/propd, assets/hb_hang_kick and assets/hb_return_chord"
+"$CC" --target=aarch64-linux-android34 --sysroot="$SYSROOT" -static -O2 -Wall -Wextra \
+    -o "$PROJECT_DIR/assets/hb_bpfuid" "$PROJECT_DIR/native/hb_bpfuid.c"
+"$BIN/llvm-strip" "$PROJECT_DIR/assets/hb_bpfuid" 2>/dev/null || true
+echo "Built assets/hb_bridge, assets/zygote_exec, assets/propd, assets/hb_hang_kick, assets/hb_return_chord and assets/hb_bpfuid"

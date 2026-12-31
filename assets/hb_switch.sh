@@ -26,7 +26,7 @@ BB=$(hb_find_busybox) || { echo "Missing busybox (KernelSU expected)"; exit 1; }
 
 require_files() {
     [ -f "$HB_SYSTEM_IMG" ] || { echo "Missing $HB_SYSTEM_IMG (install LineageOS 24.0 first)"; return 1; }
-    for f in hb_bridge zygote_exec propd; do
+    for f in hb_bridge zygote_exec propd hb_bpfuid; do
         [ -x "$HB_W/$f" ] || { echo "Missing executable $HB_W/$f"; return 1; }
     done
     for m in REFUSED android.hardware.biometrics. HAL-only IApexService android.os.IVold android.net.INetd '(netd stub)' '(dnsresolver stub)' '(audio stub)'; do
@@ -36,12 +36,19 @@ require_files() {
 }
 
 case "$1" in
-dry|backend|go|return|status)
+dry|backend|go|return|status|bpfprobe)
     hb_check_target || exit 1
-    if [ "$1" = dry ] || [ "$1" = backend ] || [ "$1" = go ]; then
+    if [ "$1" = dry ] || [ "$1" = backend ] || [ "$1" = go ] || [ "$1" = bpfprobe ]; then
         require_files || exit 1
     fi
     case "$1" in
+    bpfprobe)
+        rm -f "$HB_LOG"
+        "$BB" unshare -m --propagation private "$BB" sh "$HB_W/hb_switch.sh" --inside bpfprobe > "$HB_LOG" 2>&1
+        rc=$?
+        cat "$HB_LOG"
+        exit $rc
+        ;;
     dry|backend)
         if [ "$1" = backend ] && [ -f "$HB_SESSION" ]; then
             echo "A HyperBoot session is already active. Return to HyperOS first."
@@ -175,7 +182,7 @@ dry|backend|go|return|status)
         i=0
         while [ $i -lt 60 ] && ! cp -f "$HB_LOG" "$HB_OUT" 2>/dev/null; do sleep 2; i=$((i+1)); done
         cat "$HB_W/full_logcat.txt.2" "$HB_W/full_logcat.txt.1" "$HB_W/full_logcat.txt" 2>/dev/null |
-            "$BB" gzip > /sdcard/Download/hyperboot_logcat.txt.gz
+            "$BB" gzip > "$HB_W/hyperboot_logcat.txt.gz"
         exit 0
     fi
     echo "RESULT: HyperOS did not restart; rebooting"
@@ -331,7 +338,9 @@ restore() {
 finish() {
     restore
     sleep 1
+    umount -l "$HB_R/sys/fs/bpf" 2>/dev/null
     umount -l "$HB_R/sys/fs/cgroup" 2>/dev/null
+    umount -l "$HB_R/sys" 2>/dev/null
     umount -l "$HB_R/data" 2>/dev/null
     umount -l "$HB_R/apex" 2>/dev/null
     umount -l "$HB_R/metadata" 2>/dev/null
@@ -344,8 +353,13 @@ finish() {
     umount -l "$HB_W/host_binder" 2>/dev/null
     rm -f "$HB_W/host_binder"
     if [ -n "$HB_CGROUP" ] && [ -d "$HB_CGROUP" ]; then
-        "$BB" find "$HB_CGROUP" -depth -type d 2>/dev/null | while IFS= read -r d; do
-            rmdir "$d" 2>/dev/null
+        _try=0
+        while [ "$_try" -lt 10 ] && [ -d "$HB_CGROUP" ]; do
+            "$BB" find "$HB_CGROUP" -depth -type d 2>/dev/null | while IFS= read -r d; do
+                rmdir "$d" 2>/dev/null || true
+            done
+            [ -d "$HB_CGROUP" ] || break
+            sleep 0.5; _try=$((_try + 1))
         done
     fi
     rm -rf "$HB_RUN"
@@ -354,7 +368,7 @@ finish() {
 trap finish EXIT
 trap 'exit 1' INT TERM HUP
 die() { echo "RESULT: $1"; exit 1; }
-[ "$MODE" = dry ] || [ "$MODE" = backend ] || [ "$MODE" = go ] || die "unknown inside mode"
+[ "$MODE" = dry ] || [ "$MODE" = backend ] || [ "$MODE" = go ] || [ "$MODE" = bpfprobe ] || die "unknown inside mode"
 if [ "$MODE" = go ]; then echo $$ > "$HB_PID"; fi
 echo "script: HyperBoot switch ($MODE)"
 
@@ -395,25 +409,35 @@ if [ -d "$HB_OVL" ] && ls "$HB_OVL"/*.apk >/dev/null 2>&1 && [ -d "$HB_R/product
 fi
 mount -t tmpfs tmpfs "$HB_R/apex" || die "guest /apex mount failed"
 rm -rf "$HB_RUN/capex"; mkdir -p "$HB_RUN/capex"
-for f in "$HB_R"/system/apex/* "$HB_R"/system/system_ext/apex/* \
-         "$HB_R"/system_ext/apex/* "$HB_R"/product/apex/* "$HB_R"/system/product/apex/*; do
-    [ -f "$f" ] || continue
-    len=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -tu1 -j1 -N1 | tr -d ' ')
-    n=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" dd bs=1 skip=2 count=${len:-0} 2>/dev/null)
-    [ -n "$n" ] || { echo "FAIL: no module name in ${f##*/}"; continue; }
-    img=$HB_RUN/payload/$n.img
-    pre=${f#$HB_R}
-    case "$f" in
-        *.capex) "$BB" unzip -p "$f" original_apex > "$HB_RUN/capex/$n.apex" && "$BB" unzip -p "$HB_RUN/capex/$n.apex" apex_payload.img > "$img"
-            path=/data/apex/decompressed/$n.apex ;;
-        *) "$BB" unzip -p "$f" apex_payload.img > "$img"
-            path=$pre ;;
-    esac
-    ver=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -v -tu1 | tr -s ' \n' '\n' | "$BB" awk 'NF{b[++c]=$1} END{i=3+b[2]; v=0; m=1; if(b[i]==16){do{i++; v+=(b[i]%128)*m; m*=128}while(b[i]>=128)} printf "%.0f", v}')
-    echo "$n|$path|${ver:-0}|$pre" >> "$HB_RUN/apex.list"
-    chcon u:object_r:ksu_file:s0 "$img" 2>/dev/null || true
-    mkdir -p "$HB_R/apex/$n"
-    mount -o ro,loop "$img" "$HB_R/apex/$n" || echo "FAIL: apex $n"
+# Never follow /system/system_ext or /system/product when they are absolute
+# symlinks: from the host mount namespace those resolve into HyperOS's
+# /system_ext and /product, not the guest images. Only add flattened paths
+# that are real directories inside the system image (GSI layout).
+APEX_DIRS="$HB_R/system/apex $HB_R/system_ext/apex $HB_R/product/apex"
+for d in "$HB_R/system/system_ext" "$HB_R/system/product"; do
+    [ -L "$d" ] && continue
+    [ -d "$d/apex" ] && APEX_DIRS="$APEX_DIRS $d/apex"
+done
+for dir in $APEX_DIRS; do
+    for f in "$dir"/*; do
+        [ -f "$f" ] || continue
+        len=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -tu1 -j1 -N1 | tr -d ' ')
+        n=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" dd bs=1 skip=2 count=${len:-0} 2>/dev/null)
+        [ -n "$n" ] || { echo "FAIL: no module name in ${f##*/}"; continue; }
+        img=$HB_RUN/payload/$n.img
+        pre=${f#$HB_R}
+        case "$f" in
+            *.capex) "$BB" unzip -p "$f" original_apex > "$HB_RUN/capex/$n.apex" && "$BB" unzip -p "$HB_RUN/capex/$n.apex" apex_payload.img > "$img"
+                path=/data/apex/decompressed/$n.apex ;;
+            *) "$BB" unzip -p "$f" apex_payload.img > "$img"
+                path=$pre ;;
+        esac
+        ver=$("$BB" unzip -p "$f" apex_manifest.pb | "$BB" od -An -v -tu1 | tr -s ' \n' '\n' | "$BB" awk 'NF{b[++c]=$1} END{i=3+b[2]; v=0; m=1; if(b[i]==16){do{i++; v+=(b[i]%128)*m; m*=128}while(b[i]>=128)} printf "%.0f", v}')
+        echo "$n|$path|${ver:-0}|$pre" >> "$HB_RUN/apex.list"
+        chcon u:object_r:ksu_file:s0 "$img" 2>/dev/null || true
+        mkdir -p "$HB_R/apex/$n"
+        mount -o ro,loop "$img" "$HB_R/apex/$n" || echo "FAIL: apex $n"
+    done
 done
 
 COMPOSER_SVC=""
@@ -442,13 +466,18 @@ mkdir -p "$HB_R/data/apex/decompressed" "$HB_R/data/apex/active" \
     "$HB_R/data/misc/keystore" "$HB_R/data/misc/gatekeeper" "$HB_R/data/misc/credstore" \
     "$HB_R/data/misc/bluedroid" "$HB_R/data/misc/bluetooth" \
     "$HB_R/data/misc/surfaceflinger" "$HB_R/data/misc/installd" "$HB_R/data/misc/profman" \
-    "$HB_R/data/misc/adb" \
+    "$HB_R/data/misc/adb" "$HB_R/data/misc/user_uid" "$HB_R/data/misc/vold" \
+    "$HB_R/data/misc/recovery" "$HB_R/data/misc/update_engine" \
     "$HB_R/data/media/obb" "$HB_R/data/app-private" "$HB_R/data/app-ephemeral" "$HB_R/data/app-asec" \
-    "$HB_R/data/app-staging" "$HB_R/data/app-lib" \
+    "$HB_R/data/app-staging" "$HB_R/data/app-lib" "$HB_R/data/app-metadata" \
     "$HB_R/data/misc_ce/0/storaged" "$HB_R/data/misc_de/0/storaged" "$HB_R/data/misc/storaged" \
+    "$HB_R/data/misc_ce/0/rollback" "$HB_R/data/misc_de/0/rollback" \
     "$HB_R/data/anr" "$HB_R/data/app" "$HB_R/data/data" "$HB_R/data/local/tmp" \
-    "$HB_R/data/media/0/Android" "$HB_R/data/media/0/Download" \
-    "$HB_R/data/resource-cache" "$HB_R/data/rollback" "$HB_R/data/incremental" || die "cannot create guest /data skeleton"
+    "$HB_R/data/media/0/Android/data" "$HB_R/data/media/0/Download" \
+    "$HB_R/data/resource-cache" "$HB_R/data/rollback" "$HB_R/data/rollback-history" \
+    "$HB_R/data/rollback-observer" "$HB_R/data/incremental" "$HB_R/data/backup" \
+    "$HB_R/data/tombstones" "$HB_R/data/server_configurable_flags" \
+    "$HB_R/data/property" "$HB_R/data/cache" "$HB_R/data/drm" || die "cannot create guest /data skeleton"
 if [ "$fresh_data" = 1 ]; then
     "$BB" chcon -R u:object_r:system_data_file:s0 "$HB_R/data" 2>/dev/null || true
     chmod 0771 "$HB_R/data"
@@ -475,6 +504,87 @@ mkdir -p "$HB_R/data/misc/shared_relro" 2>/dev/null || true
 chown 1037:1037 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
 chmod 0771 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
 "$BB" chcon -R u:object_r:shared_relro_file:s0 "$HB_R/data/misc/shared_relro" 2>/dev/null || true
+# Android-owned data directories that init/installd expect to exist on a real
+# device; keep all of them inside guestdata under the HyperBoot directory.
+chown 1000:1000 "$HB_R/data/backup" 2>/dev/null || true
+chmod 0700 "$HB_R/data/backup" 2>/dev/null || true
+chcon u:object_r:backup_data_file:s0 "$HB_R/data/backup" 2>/dev/null || true
+chown 1000:1000 "$HB_R/data/tombstones" 2>/dev/null || true
+chmod 0775 "$HB_R/data/tombstones" 2>/dev/null || true
+chcon u:object_r:tombstone_data_file:s0 "$HB_R/data/tombstones" 2>/dev/null || true
+for d in "$HB_R/data/rollback" "$HB_R/data/rollback-history" "$HB_R/data/rollback-observer"; do
+    chown 1000:1000 "$d" 2>/dev/null || true
+    chmod 0700 "$d" 2>/dev/null || true
+    chcon u:object_r:system_data_file:s0 "$d" 2>/dev/null || true
+done
+for d in "$HB_R/data/misc_ce/0/rollback" "$HB_R/data/misc_de/0/rollback"; do
+    chown 0:0 "$d" 2>/dev/null || true
+    chmod 0700 "$d" 2>/dev/null || true
+    chcon u:object_r:rollback_data_file:s0 "$d" 2>/dev/null || true
+done
+chown 1000:1000 "$HB_R/data/server_configurable_flags" 2>/dev/null || true
+chmod 0775 "$HB_R/data/server_configurable_flags" 2>/dev/null || true
+chcon u:object_r:server_configurable_flags_data_file:s0 "$HB_R/data/server_configurable_flags" 2>/dev/null || true
+chown 0:0 "$HB_R/data/misc/user_uid" 2>/dev/null || true
+chmod 0711 "$HB_R/data/misc/user_uid" 2>/dev/null || true
+chown 0:0 "$HB_R/data/property" 2>/dev/null || true
+chmod 0700 "$HB_R/data/property" 2>/dev/null || true
+chcon u:object_r:property_data_file:s0 "$HB_R/data/property" 2>/dev/null || true
+chown 0:0 "$HB_R/data/apex" 2>/dev/null || true
+chmod 0755 "$HB_R/data/apex" 2>/dev/null || true
+chcon u:object_r:apex_data_file:s0 "$HB_R/data/apex" 2>/dev/null || true
+chown 1000:2000 "$HB_R/data/cache" 2>/dev/null || true
+chmod 0770 "$HB_R/data/cache" 2>/dev/null || true
+chcon u:object_r:cache_file:s0 "$HB_R/data/cache" 2>/dev/null || true
+chown 1019:1019 "$HB_R/data/drm" 2>/dev/null || true
+chmod 0770 "$HB_R/data/drm" 2>/dev/null || true
+chcon u:object_r:drm_data_file:s0 "$HB_R/data/drm" 2>/dev/null || true
+
+# KernelSU/YukiSU's package observer can end up watching the guest's
+# /data/system inode. When the guest PackageManager rewrites packages.list,
+# the tracker then runs in the guest mount namespace, reads the guest package
+# list, and prunes the host's root allowlist. Rotate the guest system directory
+# to a fresh inode each session (moving entries keeps their inodes/labels) so
+# guest package writes do not hit a watched directory inode.
+rotate_guest_system_dir() {
+    _gs="$HB_GD/system"
+    [ -d "$_gs" ] || return 0
+    _gn="$HB_GD/.system.new.$$"
+    rm -rf "$_gn"
+    mkdir -p "$_gn" || return 1
+    chown 1000:1000 "$_gn" 2>/dev/null || true
+    chmod 0775 "$_gn" 2>/dev/null || true
+    chcon u:object_r:system_data_file:s0 "$_gn" 2>/dev/null || true
+    for _f in "$_gs"/* "$_gs"/.[!.]* "$_gs"/..?*; do
+        [ -e "$_f" ] || [ -L "$_f" ] || continue
+        mv "$_f" "$_gn"/ || return 1
+    done
+    rmdir "$_gs" || return 1
+    mv "$_gn" "$_gs" || return 1
+    return 0
+}
+if [ -d "$HB_GD/system" ]; then
+    if rotate_guest_system_dir; then
+        echo "guest /data/system: rotated directory inode"
+    else
+        echo "warning: could not rotate guest /data/system directory"
+    fi
+fi
+
+# Guest init normally prepares these data directories; match Android ownership,
+# modes and SELinux labels so apps can read idmaps and ART apex data.
+mkdir -p "$HB_R/data/resource-cache" "$HB_R/data/misc/apexdata/com.android.art/dalvik-cache/arm64"
+chown -R 1000:1000 "$HB_R/data/resource-cache" 2>/dev/null || true
+chmod 0771 "$HB_R/data/resource-cache" 2>/dev/null || true
+chcon -R u:object_r:resourcecache_data_file:s0 "$HB_R/data/resource-cache" 2>/dev/null || true
+chown 0:0 "$HB_R/data/misc/apexdata" 2>/dev/null || true
+chmod 0711 "$HB_R/data/misc/apexdata" 2>/dev/null || true
+chcon u:object_r:apex_module_data_file:s0 "$HB_R/data/misc/apexdata" 2>/dev/null || true
+chown -R 0:1000 "$HB_R/data/misc/apexdata/com.android.art" 2>/dev/null || true
+chmod 0771 "$HB_R/data/misc/apexdata/com.android.art" 2>/dev/null || true
+chmod 0755 "$HB_R/data/misc/apexdata/com.android.art/dalvik-cache" \
+    "$HB_R/data/misc/apexdata/com.android.art/dalvik-cache/arm64" 2>/dev/null || true
+chcon -R u:object_r:apex_art_data_file:s0 "$HB_R/data/misc/apexdata/com.android.art" 2>/dev/null || true
 
 # Refresh guest APEX metadata and the zygote helper on every boot.
 rm -rf "$HB_R/data/apex/decompressed" "$HB_R/data/apex/active"
@@ -502,11 +612,20 @@ cp "$HB_W/zygote_exec" "$HB_R/data/zygote_exec" && chmod 755 "$HB_R/data/zygote_
 mount -t tmpfs tmpfs "$HB_R/metadata" || die "cannot mount private /metadata"
 mount --bind /proc "$HB_R/proc"
 mount --bind /dev/null "$HB_R/proc/sysrq-trigger" 2>/dev/null || die "could not hide /proc/sysrq-trigger"
-mount --bind /sys "$HB_R/sys"
+mount --rbind /sys "$HB_R/sys"
+# Use a recursive bind so /sys submounts come along (system_server aborts in
+# ClatCoordinator if /sys/fs/bpf is an empty sysfs directory). Then overmount
+# /sys/fs/bpf with a private bpf filesystem for the guest: LineageOS 24 expects
+# a different netd BPF map schema than HyperOS 17, and its guest netbpfload
+# must pin those maps/programs without touching HyperOS's /sys/fs/bpf.
+mkdir -p "$HB_R/sys/fs/bpf"
+mount -t bpf bpf "$HB_R/sys/fs/bpf" || die "guest private bpf mount failed"
+chmod 1777 "$HB_R/sys/fs/bpf" 2>/dev/null || true
+echo "guest bpf: private bpf filesystem mounted"
 # Guest init does not run, so zygote creates its per-uid process groups under
-# /sys/fs/cgroup itself. A bind of /sys does not carry the cgroup2 submount;
-# give the guest a private cgroup2 subtree so its uid cgroups cannot collide
-# with HyperOS's /sys/fs/cgroup/system and /apps directories.
+# /sys/fs/cgroup itself. Give the guest a private cgroup2 subtree so its uid
+# cgroups cannot collide with HyperOS's /sys/fs/cgroup/system and /apps
+# directories; this overmounts the cgroup2 submount cloned by --rbind.
 HB_CGROUP="/sys/fs/cgroup/hyperboot_$$"
 if mkdir -p "$HB_CGROUP/system" "$HB_CGROUP/apps" 2>/dev/null; then
     chown 1000:1000 "$HB_CGROUP" "$HB_CGROUP/system" "$HB_CGROUP/apps" 2>/dev/null || true
@@ -642,6 +761,62 @@ export ANDROID_TZDATA_ROOT=/apex/com.android.tzdata
 export ANDROID_BOOTLOGO=1 ANDROID_ASSETS=/system/app EXTERNAL_STORAGE=/sdcard ASEC_MOUNTPOINT=/mnt/asec
 unset BOOTCLASSPATH DEX2OATBOOTCLASSPATH SYSTEMSERVERCLASSPATH STANDALONE_SYSTEMSERVER_JARS
 unset ANDROID_SOCKET_zygote ANDROID_SOCKET_usap_pool_primary
+# Guest init normally runs netbpfload before netd and zygote. HyperOS has
+# already loaded its own BPF maps/programs, so the guest loader's root-only
+# "no BPF objects exist yet" check would fail; hb_bpfuid retains capabilities
+# while running it as uid 1000 so it takes the mainline-module path and pins
+# the guest schema only in the private bpffs mounted above.
+"$HB_W/hb_bpfuid" --chroot "$HB_R" --context u:r:bpfloader:s0 \
+    /apex/com.android.tethering/bin/netbpfload > "$HB_W/netbpfload.log" 2>&1
+BPF_RC=$?
+timeout 10 logcat -d -s NetBpfLoad -T "$since" > "$HB_W/netbpfload_logcat.txt" 2>/dev/null
+echo "guest netbpfload: exit $BPF_RC"
+if [ "$BPF_RC" != 0 ]; then
+    tail -n 20 "$HB_W/netbpfload.log"
+    tail -n 20 "$HB_W/netbpfload_logcat.txt"
+    die "guest BPF load failed"
+fi
+for m in map_netd_configuration_map map_netd_uid_owner_map map_netd_uid_permission_map \
+    map_netd_cookie_tag_map map_netd_data_saver_enabled_map map_netd_ingress_discard_map \
+    map_netd_local_net_access_map map_netd_local_net_blocked_uid_map \
+    map_netd_local_net_uid_host_allowlist_map map_netd_local_net_cache_generation_id_map \
+    map_netd_uid_migration_enabled_map map_netd_permission_propagation_enabled_map \
+    map_netd_local_net_note_op_enabled_map map_netd_uid_permission_chunk_map \
+    map_netd_l4s_accecn_enabled_map map_netd_loopback_access_metrics_enabled_map \
+    map_netd_loopback_checks_enabled_map; do
+    [ -e "$HB_R/sys/fs/bpf/netd_shared/$m" ] || die "guest BPF map missing: $m"
+done
+echo "guest bpf maps: $(ls "$HB_R/sys/fs/bpf/netd_shared" 2>/dev/null | wc -l) in netd_shared, $(ls "$HB_R/sys/fs/bpf/net_shared" 2>/dev/null | wc -l) in net_shared"
+# netbpfload (non-root mode) only loads mainline tethering/netd BPF maps and
+# does not exec the platform bpfloader. Load the platform BPF objects too
+# (gpuMem/gpuWork/cputimeinstate/memevents/...), which system_server reads via
+# libmeminfo and other services. It runs as root in the bpfloader domain.
+timeout 30 "$HB_W/hb_bpfuid" --chroot "$HB_R" \
+    --current-context u:r:bpfloader:s0 --kmsg-fd --uid 0 --gid 0 --caps all \
+    /system/bin/bpfloader > "$HB_W/platform_bpfloader.log" 2>&1
+BPF_RC=$?
+echo "guest platform bpfloader: exit $BPF_RC"
+if [ "$BPF_RC" != 0 ]; then
+    tail -n 20 "$HB_W/platform_bpfloader.log"
+    die "guest platform BPF load failed"
+fi
+[ -e "$HB_R/sys/fs/bpf/map_gpuMem_gpu_mem_total_map" ] || die "guest GPU BPF map missing"
+# netbpfload ran as uid 1000, so it created its bpf directories owned by
+# 1000:1000. ClatCoordinator requires the net_shared directory itself to be
+# root:root (like init-created bpffs directories), so restore that ownership.
+for d in "$HB_R/sys/fs/bpf" "$HB_R/sys/fs/bpf/"*; do
+    [ -d "$d" ] || continue
+    chown 0:0 "$d" 2>/dev/null || true
+    chmod 1777 "$d" 2>/dev/null || true
+done
+{
+    ls -ldZ "$HB_R/sys/fs/bpf" "$HB_R/sys/fs/bpf/"* 2>/dev/null
+    ls -lZ "$HB_R/sys/fs/bpf/net_shared" 2>/dev/null | head -30
+} > "$HB_W/bpf_listing.txt"
+if [ "$MODE" = bpfprobe ]; then
+    echo "RESULT: bpf probe ok"
+    exit 0
+fi
 DERIVE_ARGS=""
 DV_CODE=$(sed -n 's/^ro.build.version.codename=//p' "$HB_R/system/build.prop" 2>/dev/null | tail -n 1)
 DV_SDK=$(sed -n 's/^ro.build.version.sdk=//p' "$HB_R/system/build.prop" 2>/dev/null | tail -n 1)
@@ -657,14 +832,34 @@ while read -r cmd name value; do
 done < "$HB_R/data/classpath"
 [ -n "$BOOTCLASSPATH" ] || die "empty BOOTCLASSPATH"
 
-# 5. Guest security daemons.
-"$BB" chroot "$HB_R" /system/bin/keystore2 /data/misc/keystore > "$HB_W/keystore2.log" 2>&1 &
+# 5. Guest security daemons. Run them in the SELinux domains and UIDs/GIDs
+# that init would use: keystore2's own domain is part of its access checks
+# (system_server is allowed to call u:r:keystore:s0, not u:r:ksu:s0).
+chown -R 1017:1017 "$HB_R/data/misc/keystore" 2>/dev/null || true
+chmod 0700 "$HB_R/data/misc/keystore" 2>/dev/null || true
+chmod 0600 "$HB_R/data/misc/keystore"/* 2>/dev/null || true
+chcon -R u:object_r:keystore_data_file:s0 "$HB_R/data/misc/keystore" 2>/dev/null || true
+"$HB_W/hb_bpfuid" --chroot "$HB_R" --context u:r:keystore:s0 \
+    --uid 1017 --gid 1017 --groups 1007,3009 --caps none \
+    /system/bin/keystore2 /data/misc/keystore > "$HB_W/keystore2.log" 2>&1 &
 KS=$!
 sleep 2
-"$BB" chroot "$HB_R" /system/bin/gatekeeperd /data/misc/gatekeeper > "$HB_W/gatekeeperd.log" 2>&1 &
+chown -R 1000:0 "$HB_R/data/misc/gatekeeper" 2>/dev/null || true
+chmod 0700 "$HB_R/data/misc/gatekeeper" 2>/dev/null || true
+chmod 0600 "$HB_R/data/misc/gatekeeper"/* 2>/dev/null || true
+chcon -R u:object_r:gatekeeper_data_file:s0 "$HB_R/data/misc/gatekeeper" 2>/dev/null || true
+"$HB_W/hb_bpfuid" --chroot "$HB_R" --context u:r:gatekeeperd:s0 \
+    --uid 1000 --gid 0 --caps none \
+    /system/bin/gatekeeperd /data/misc/gatekeeper > "$HB_W/gatekeeperd.log" 2>&1 &
 GK=$!
 if [ -x "$HB_R/system/bin/credstore" ]; then
-    "$BB" chroot "$HB_R" /system/bin/credstore /data/misc/credstore > "$HB_W/credstore.log" 2>&1 &
+    chown -R 1076:1076 "$HB_R/data/misc/credstore" 2>/dev/null || true
+    chmod 0700 "$HB_R/data/misc/credstore" 2>/dev/null || true
+    chmod 0600 "$HB_R/data/misc/credstore"/* 2>/dev/null || true
+    chcon -R u:object_r:credstore_data_file:s0 "$HB_R/data/misc/credstore" 2>/dev/null || true
+    "$HB_W/hb_bpfuid" --chroot "$HB_R" --context u:r:credstore:s0 \
+        --uid 1076 --gid 1076 --caps none \
+        /system/bin/credstore /data/misc/credstore > "$HB_W/credstore.log" 2>&1 &
     CS=$!
 fi
 sleep 1
@@ -790,6 +985,12 @@ fi
 BACKEND_OK=0
 if [ -n "$SS" ]; then
     echo "guest system_server: forked (pid $SS)"
+    if [ -r "/proc/$SS/status" ]; then
+        grep -E '^(Uid|Gid|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs):' "/proc/$SS/status" > "$HB_W/guest_ss_status.txt" 2>/dev/null || true
+        tr -d '\000' < "/proc/$SS/attr/current" > "$HB_W/guest_ss_context.txt" 2>/dev/null || true
+        echo "guest system_server context: $(cat "$HB_W/guest_ss_context.txt" 2>/dev/null)"
+        echo "guest system_server caps: $(grep -E '^(CapEff|CapPrm|CapBnd):' "$HB_W/guest_ss_status.txt" 2>/dev/null | tr '\n' ' ')"
+    fi
     record_pids
     if [ "$MODE" = backend ]; then
         sleep 30
@@ -841,6 +1042,8 @@ for f in aconfigd installd idmap2d artd storaged; do
     echo "-- $f"
     tail -n 4 "$HB_R/data/$f.log" 2>/dev/null
 done
+echo "=== netbpfload ==="
+tail -n 6 "$HB_W/netbpfload_logcat.txt" 2>/dev/null
 echo "=== boot stages reached ==="
 grep -E "SystemServerTiming: Start|Starting phase" "$HB_W/system_logcat.txt" 2>/dev/null | tail -n 12
 [ -n "$SSPID" ] && { echo "=== denials for guest system_server ==="; dmesg | grep -E "avc:.*pid=$SSPID " | tail -n 10; }

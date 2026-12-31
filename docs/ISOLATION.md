@@ -45,9 +45,16 @@ stay on the host and are hidden from the guest.
    `build.prop` files and a filtered snapshot of host properties. `ctl.*` and
    `sys.powerctl` requests are acknowledged and logged, never forwarded.
 5. **Persistent guest `/data`.** `/data/local/tmp/hyperboot/guestdata` is
-   bind-mounted over the GSI's `/data`. On first boot a skeleton is created
-   and SELinux-labeled as `system_data_file`; later sessions reuse it. HyperOS
-   `/data` is never mounted into the guest.
+   bind-mounted over the GSI's `/data`. The skeleton creates and labels every
+   directory the guest expects (user 0, system, misc, CE/DE rollback, backup,
+   tombstones, resource cache, keystore/gatekeeper/credstore, apexdata) inside
+   the HyperBoot directory; later sessions reuse it. HyperOS `/data` and
+   `/sdcard` are never exposed to the guest or written by the session scripts.
+6. **Private guest BPF and exact daemon domains.** Guest `/sys/fs/bpf` is a
+   private bpffs; guest netbpfload and platform bpfloader run in the
+   `bpfloader` domain and load the LineageOS 24 netd/GPU/platform objects only
+   there. keystore2, gatekeeperd and credstore run in their Android UIDs and
+   SELinux domains inside the guest chroot.
 6. **Mount namespace.** Guest processes run after `pivot_root` into the GSI
    rootfs with `/proc/sysrq-trigger` hidden, private `/metadata`, bind-mounted
    vendor/odm partitions, and tmpfs-backed `/mnt`, `/storage`, and
