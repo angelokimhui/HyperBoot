@@ -11,6 +11,15 @@ licensed under the Apache License, Version 2.0.
     the session setup in assets/hb_switch.sh.
   - Earlier OneOS-derived patches were removed from this repository.
 
+Switching helpers and the service-restart/RescueParty-guard flow are adapted
+from HyperLinux (https://github.com/angelokimhui/HyperLinux), Copyright the
+HyperLinux authors:
+  - native/hb_hang_kick.c: Xiaomi hang_detect heartbeat helper (MIT).
+  - native/hb_return_chord.c: evdev Volume Up + Volume Down return monitor.
+  - Volatile crashrecovery.* reset, wpa_supplicant pause/release, telephony
+    PDN freeze/release and display/framework restart ordering in
+    assets/hb_env.sh and assets/hb_switch.sh.
+
 The LineageOS GSI used with HyperBoot is produced by third parties
 (MisterZtr GSI builds and other LineageOS 24.0 GSI builders) and remains
 under its own licenses. LineageOS and Android are trademarks of their

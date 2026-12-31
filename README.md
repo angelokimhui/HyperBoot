@@ -18,7 +18,7 @@ HyperBoot keeps the HyperOS kernel, vendor, and radio in place. It stops HyperOS
 
 Build and install `out/HyperBoot.apk` (package `com.hyperboot`). On first launch the app:
 
-1. Extracts `hb_env.sh`, `hb_switch.sh`, `hb_return.sh`, `hb_bridge`, `zygote_exec`, `propd`, and `7zz` from its assets.
+1. Extracts `hb_env.sh`, `hb_switch.sh`, `hb_return.sh`, `hb_bridge`, `zygote_exec`, `propd`, `hb_hang_kick`, `hb_return_chord`, and `7zz` from its assets.
 2. Copies them to `/data/local/tmp/hyperboot/` as root and marks the helpers executable.
 3. Shows whether the device is the supported target, whether root is active, and whether `system.img` is installed.
 
@@ -57,6 +57,7 @@ su -c sh /data/local/tmp/hyperboot/hb_return.sh         # same as "return"
 /data/local/tmp/hyperboot/
   hb_env.sh, hb_switch.sh, hb_return.sh   session scripts
   hb_bridge, zygote_exec, propd, 7zz      static helpers
+  hb_hang_kick, hb_return_chord           host-side switching helpers
   system.img                              read-only LineageOS GSI (loop-mounted)
   guestdata/                              persistent guest /data (bound over guest /data)
   rootfs/                                 transient mount point for the GSI
@@ -70,12 +71,12 @@ su -c sh /data/local/tmp/hyperboot/hb_return.sh         # same as "return"
 
 1. **GSI and APEXes.** `system.img` is mounted read-only with a loop device. Every APEX in `/system/apex` and `/system/system_ext/apex` is extracted to a payload image and mounted under the guest `/apex` tmpfs, and `apex-info-list.xml` is generated for the guest.
 2. **Persistent guest `/data`.** `guestdata/` is bind-mounted over the GSI's `/data`. On first use the skeleton (`/data/misc`, `/data/user/0`, `/data/apex`, storage views, etc.) is created and SELinux-labeled. Later sessions reuse it.
-3. **Display handover.** HyperOS `zygote` and `surfaceflinger` are stopped and kept stopped, and the vendor composer is restarted without reviving HyperOS's SurfaceFlinger. Guest `surfaceflinger` and `bootanimation` take over the display.
+3. **Display handover and switching helpers.** Before stopping HyperOS, the volatile `crashrecovery.*` window is cleared (never `persist.*`), `wpa_supplicant` is paused to keep the Wi-Fi association, telephony processes are frozen/moved out of the app cgroup to preserve the cellular PDN, the `/dev/Monitor_Hang` heartbeat helper (`hb_hang_kick`) keeps Xiaomi's `hang_detect` from rebooting during the takeover, and the native evdev return chord (`hb_return_chord`) is armed. HyperOS `zygote` and `surfaceflinger` are then stopped and kept stopped, and the vendor composer is restarted without reviving HyperOS's SurfaceFlinger. Guest `surfaceflinger` and `bootanimation` take over the display.
 4. **Private binder registry.** A fresh binderfs instance is mounted and bind-mounted over `/dev/binderfs/{binder,hwbinder,vndbinder}` inside the session namespace. A guest `servicemanager` runs in `u:r:servicemanager:s0`.
 5. **HAL-only bridge.** `hb_bridge` mirrors only hardware/HAL services from HyperOS's registry into the guest registry and registers small guest stubs for `vold`, `netd`, `suspend_control`, `apexservice`, and security services. Host framework and security services are hidden from the guest; the bridge refuses destructive calls to Gatekeeper/KeyMint.
 6. **Guest property service.** `propd` creates a private property area for the guest, seeding it from the guest's `build.prop` files and a filtered snapshot of host properties.
 7. **Guest framework.** `derive_classpath` produces `BOOTCLASSPATH`, guest `keystore2`, `gatekeeperd`, and `credstore` start, then `surfaceflinger`, `bootanimation`, and `zygote_exec` start `zygote`/`system_server` inside a pivot-rooted namespace. `installd`, `artd`, `idmap2d`, and `storaged` are launched there.
-8. **Return.** The guest processes are killed, mounts and loop devices are torn down, and HyperOS's `zygote` and `surfaceflinger` are started again.
+8. **Return.** The guest processes are killed, mounts and loop devices are torn down, and HyperOS is restarted in the order validated by HyperLinux: composer, SurfaceFlinger, zygote's `onrestart` services (`netd`, `wificond`, `ipacm`, media, camera), a second volatile `crashrecovery.*` reset, then `zygote`. Paused `wpa_supplicant` and frozen telephony processes are released and the hang-kick helper stops. There is no artificial cooldown between switches; the volatile RescueParty counter is reset every time instead.
 
 ## Repository layout
 
@@ -84,6 +85,7 @@ su -c sh /data/local/tmp/hyperboot/hb_return.sh         # same as "return"
 | `src/com/hyperboot/MainActivity.java`, `res/`, `AndroidManifest.xml` | Android app (`com.hyperboot`) |
 | `assets/hb_env.sh`, `assets/hb_switch.sh`, `assets/hb_return.sh` | HyperBoot session scripts installed to `/data/local/tmp/hyperboot` |
 | `assets/hb_bridge`, `assets/zygote_exec`, `assets/propd` | Static aarch64 helpers (sources in `native/`) |
+| `assets/hb_hang_kick`, `assets/hb_return_chord` | Host-side hang_detect heartbeat and evdev return-chord helpers (sources in `native/`) |
 | `assets/7zz` | ARM64 7-Zip used to unpack `.xz` / `.7z` GSI archives on device |
 | `native/hb_bridge/hb_bridge.c` | Binder bridge between HyperOS and the guest |
 | `native/propd.c`, `native/zygote_exec.c` | Guest property service and zygote launcher |
@@ -102,6 +104,7 @@ To rebuild the native helpers, set `ANDROID_NDK_HOME` and run `bash native/build
 
 - Binder-bridge, private-namespace, and guest-prop concepts adapted from [OneOS](https://github.com/fahadalijaved/OneOS) (Apache-2.0).
 - Xiaomi 15 port and HyperBoot integration by the HyperBoot contributors.
+- Switching helpers and restart/RescueParty-guard flow imported from [HyperLinux](https://github.com/angelokimhui/HyperLinux); cross-referenced with the [xiaomi-dada](https://github.com/xiaomi-dada) device/common trees.
 - LineageOS GSI 23.2 builds by MisterZtr; LineageOS and Android are trademarks of their respective owners.
 
 ## License
